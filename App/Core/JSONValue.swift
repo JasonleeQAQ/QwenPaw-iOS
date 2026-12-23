@@ -35,7 +35,20 @@ enum JSONValue: Codable, Hashable, Sendable {
     }
 
     static func parse(_ data: Data) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: data)
+        convert(try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
+    }
+
+    /// 比逐类型试探的 Codable 解码快得多，流式事件和数 MB 的历史都走这里。
+    private static func convert(_ any: Any) -> JSONValue {
+        switch any {
+        case let s as String: return .string(s)
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            return CFNumberIsFloatType(n) ? .double(n.doubleValue) : .int(n.int64Value)
+        case let a as [Any]: return .array(a.map(convert))
+        case let o as [String: Any]: return .object(o.mapValues(convert))
+        default: return .null
+        }
     }
 
     func data() throws -> Data {
