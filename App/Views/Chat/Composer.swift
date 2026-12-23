@@ -2,14 +2,19 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 平时是一行胶囊；点开后变成两行：上面输入，下面是附件、模型与思考强度、发送。
 struct Composer: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var conversation: Conversation
     let onSend: () -> Void
     @State private var showPhotos = false
     @State private var showFiles = false
+    @State private var showModels = false
     @State private var photos: [PhotosPickerItem] = []
-    @FocusState private var focused: Bool
+    @State private var focused = false
+
+    private var expanded: Bool { focused || showModels || !conversation.draft.isEmpty || !conversation.uploads.isEmpty }
 
     var body: some View {
         if !conversation.isWritable {
@@ -19,44 +24,85 @@ struct Composer: View {
                 .padding(.horizontal, 18).padding(.vertical, 12)
                 .glassEffect(.regular, in: .capsule)
         } else {
-            GlassEffectContainer(spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !conversation.uploads.isEmpty { uploads }
                 HStack(alignment: .bottom, spacing: 8) {
-                    Menu {
-                        Button("照片或视频", systemImage: "photo.on.rectangle") { showPhotos = true }
-                        Button("文件", systemImage: "doc") { showFiles = true }
-                    } label: {
-                        Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 46, height: 46).contentShape(.circle)
+                    if !expanded { addButton.padding(.vertical, 8) }
+                    input.padding(.horizontal, expanded ? 8 : 0).padding(.vertical, expanded ? 0 : 4)
+                    if !expanded { action.padding(.vertical, 8) }
+                }
+                if expanded {
+                    HStack(spacing: 8) {
+                        addButton
+                        modelButton
+                        Spacer(minLength: 0)
+                        action
                     }
-                    .buttonStyle(.plain)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel("添加附件")
-
-                    VStack(alignment: .leading, spacing: 0) {
-                        if !conversation.uploads.isEmpty { uploads }
-                        HStack(alignment: .bottom, spacing: 6) {
-                            TextField("发消息", text: $conversation.draft, axis: .vertical)
-                                .lineLimit(1...7)
-                                .focused($focused)
-                                .padding(.leading, 16).padding(.vertical, 12)
-                                .accessibilityIdentifier("composer.text")
-                            action.padding(5)
-                        }
-                    }
-                    .glassEffect(.regular, in: .rect(cornerRadius: 23))
+                    .padding(.bottom, 8)
                 }
             }
+            .padding(.horizontal, 8)
+            .glassEffect(.regular, in: .rect(cornerRadius: 27))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: expanded)
             .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: 9, matching: .any(of: [.images, .videos]))
             .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { urls.forEach { conversation.attach(file: $0) } }
                 if case .failure(let e) = result { conversation.alert = e.localizedDescription }
             }
+            .sheet(isPresented: $showModels) { ModelSheet(conversation: conversation) }
             .onChange(of: photos) { _, items in
                 guard !items.isEmpty else { return }
                 photos = []
                 items.forEach { conversation.attach(photo: $0) }
             }
+            .task(id: ThinkingKey(expanded: expanded, chat: conversation.chat?.id, model: workspace.model(for: conversation))) {
+                guard expanded, !showModels else { return }
+                await conversation.reloadThinking(workspace.api)
+            }
         }
+    }
+
+    private struct ThinkingKey: Hashable { let expanded: Bool; let chat: String?; let model: ModelSlot? }
+
+    private var input: some View {
+        ComposerTextView(text: $conversation.draft, label: "发消息", onFocus: { focused = $0 },
+                         onPaste: { $0.forEach { conversation.attach(pasted: $0) } })
+            .overlay(alignment: .topLeading) {
+                if conversation.draft.isEmpty {
+                    Text("发消息").foregroundStyle(.secondary).padding(.vertical, 12)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+
+    private var addButton: some View {
+        Menu {
+            Button("照片或视频", systemImage: "photo.on.rectangle") { showPhotos = true }
+            Button("文件", systemImage: "doc") { showFiles = true }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 18, weight: .medium)).frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.08), in: .circle).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("添加附件")
+    }
+
+    private var modelButton: some View {
+        let slot = workspace.model(for: conversation)
+        let effort = conversation.effort
+        return Button { showModels = true } label: {
+            HStack(spacing: 5) {
+                Text(slot.map { String($0.model.split(separator: "/").last ?? "") } ?? "选择模型").truncationMode(.middle)
+                if let effort { Text(effort).foregroundStyle(.secondary).layoutPriority(1) }
+            }
+            .font(.subheadline).lineLimit(1)
+            .padding(.horizontal, 14).frame(height: 38)
+            .background(Color.primary.opacity(0.08), in: .capsule).contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityLabel("模型与思考强度")
+        .accessibilityValue([slot?.model, effort].compactMap { $0 }.joined(separator: "，"))
     }
 
     @ViewBuilder private var action: some View {
@@ -78,7 +124,7 @@ struct Composer: View {
     private func icon(_ name: String, _ color: Color) -> some View {
         Image(systemName: name).font(.system(size: 16, weight: .bold))
             .foregroundStyle(Color(.systemBackground))
-            .frame(width: 36, height: 36)
+            .frame(width: 38, height: 38)
             .background(color, in: .circle)
             .contentShape(.circle)
     }
@@ -111,7 +157,7 @@ struct Composer: View {
                     .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 12))
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 10)
+            .padding(.horizontal, 4).padding(.top, 10)
         }
         .scrollIndicators(.hidden)
     }

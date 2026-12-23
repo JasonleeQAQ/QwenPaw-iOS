@@ -9,7 +9,7 @@
   长任务  工具静默 12 秒          审批  等待审批          失败  返回 failed
   很长    输出长文，便于测试停止  图片  返回服务器图片
 """
-import argparse, base64, json, queue, re, struct, threading, time, uuid, zlib
+import argparse, base64, copy, json, queue, re, struct, threading, time, uuid, zlib
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -37,8 +37,10 @@ CONFIG = {"max_iters": 100, "shell_command_timeout": 60.0, "approval_level": "AU
 SKILLS = [{"name": f"skill-{i}", "description": f"示例技能 {i}", "source": "builtin", "enabled": i % 2 == 0} for i in range(4)]
 TOOLS = [{"name": n, "description": d, "enabled": True} for n, d in [("execute_shell_command", "执行命令"), ("read_file", "读取文件"), ("browser", "浏览器")]]
 MCP = [{"key": "demo", "name": "Demo MCP", "enabled": True, "transport": "sse", "headers": {"Authorization": "MOCK-SECRET"}, "env": {"K": "MOCK-SECRET"}}]
-CRON = [{"id": "job1", "name": "每日摘要", "enabled": True, "schedule": {"type": "cron", "cron": "0 9 * * *", "timezone": "Asia/Shanghai"}, "dispatch": {}}]
-MODELS = [{"id": "mock", "name": "Mock", "enabled": True, "models": [{"id": "mock-large", "name": "Mock Large"}, {"id": "mock-mini", "name": "Mock Mini"}], "extra_models": [{"id": f"extra-{i}", "name": f"Extra {i}"} for i in range(120)]}]
+CRON = [{"id": "job1", "name": "每日摘要", "enabled": True, "schedule": {"type": "cron", "cron": "0 9 * * *", "run_at": None, "timezone": "Asia/Shanghai"}, "task_type": "agent", "text": None, "request": {"input": [{"role": "user", "content": [{"type": "text", "text": "汇总今天的新闻"}]}], "session_id": "s1", "user_id": "default", "future": {"k": 1}}, "dispatch": {"type": "channel", "channel": "console", "target": {"user_id": "default", "session_id": "s1"}, "meta": {"x": [1, 2.5]}}, "runtime": {"timeout_seconds": 120}}]
+MODELS = [{"id": "mock", "name": "Mock", "enabled": True, "models": [{"id": "mock-large", "name": "Mock Large"}, {"id": "mock-mini", "name": "Mock Mini"}], "extra_models": [{"id": f"extra-{i}", "name": f"Extra {i}"} for i in range(120)]},
+          {"id": "router", "name": "OpenRouter", "enabled": True, "models": [{"id": "lab/router-1", "name": "Router 1"}], "extra_models": []},
+          {"id": "ollama", "name": "Ollama", "enabled": True, "is_local": True, "models": [{"id": "local:3b", "name": "local:3b"}], "extra_models": []}]
 
 MD = """## 示例回复
 
@@ -66,9 +68,9 @@ func greet(_ name: String) -> String {
 """
 
 
-def add_chat(name, days=0, pinned=False, channel="console", messages=()):
+def add_chat(name, days=0, pinned=False, channel="console", messages=(), agent="default", group="default"):
     cid = str(uuid.uuid4())
-    CHATS[cid] = {"id": cid, "session_id": f"s-{cid[:8]}", "user_id": "default", "channel": channel, "name": name, "pinned": pinned, "status": "idle", "archived_at": None, "group_id": "default", "created_at": now(days), "updated_at": now(days), "meta": {}}
+    CHATS[cid] = {"id": cid, "session_id": f"s-{cid[:8]}", "user_id": "default", "channel": channel, "name": name, "pinned": pinned, "status": "idle", "archived_at": None, "group_id": group, "_agent": agent, "created_at": now(days), "updated_at": now(days), "meta": {}}
     MSGS[cid] = list(messages)
     return cid
 
@@ -89,6 +91,27 @@ add_chat("示例：历史分页", 0, True, messages=hist)
 add_chat("昨天的会话", 1, messages=[msg("user", text("你好")), msg("assistant", text(MD))])
 add_chat("来自钉钉", 3, channel="dingtalk", messages=[msg("user", text("你好")), msg("assistant", text("你好！"))])
 add_chat("上个月的会话", 20)
+add_chat("工作分组的会话", 2, group="work")
+
+
+def tool_pair(turn, name, args, out, state="success"):
+    c = uuid.uuid4().hex
+    return [msg("assistant", [{"type": "data", "data": {"call_id": c, "name": name, "arguments": json.dumps(args)}}], "plugin_call", turn),
+            msg("tool", [{"type": "data", "data": {"call_id": c, "name": name, "output": out, "state": state}}], "plugin_call_output", turn)]
+
+
+tt, sh = uuid.uuid4().hex, "execute_shell_command"
+add_chat("连续工具", 2, messages=[
+    msg("user", text("看看服务器上的日志"), turn=tt), msg("assistant", text("先确认目录。"), "reasoning", tt),
+    *tool_pair(tt, sh, {"command": "cd /app/working/workspaces/default; ls -la *.json 2>/dev/null | head"}, "a.json"),
+    msg("assistant", text("\n\n"), turn=tt), *tool_pair(tt, sh, {"command": "ls /app/logs"}, "app.log"),
+    msg("assistant", text("\n"), turn=tt), *tool_pair(tt, "memory_search", {"query": "日志 位置"}, "无"),
+    *tool_pair(tt, sh, {"command": "cat /app/logs/missing.log"}, "No such file", "error"),
+    msg("assistant", text("再看看主日志。"), turn=tt), *tool_pair(tt, "read_file", {"file_path": "/app/logs/app.log"}, "ok"),
+    msg("assistant", text("日志正常，没有报错。"), turn=tt)])
+add_chat("代码助手的会话", 1, agent="coder")
+
+SEED = copy.deepcopy((CHATS, MSGS))
 
 
 class Run:
@@ -186,11 +209,16 @@ class Run:
             end = {**r, "status": "cancelled"}
         finally:
             with LOCK:
+                if self.cid not in CHATS:  # 已删除或重置
+                    CHATS[self.cid], MSGS[self.cid] = {"meta": {}}, []
+                    self.gone = True
                 MSGS[self.cid] += self.saved
                 CHATS[self.cid].update(status="idle", updated_at=now())
                 if CHATS[self.cid]["meta"].pop("console_placeholder_name", None):
                     CHATS[self.cid]["name"] = "标题：" + self.text[:12]
                 self.done = True
+                if getattr(self, "gone", False):
+                    CHATS.pop(self.cid), MSGS.pop(self.cid)
             self.emit(end)
             self.emit(None)
 
@@ -257,7 +285,18 @@ class H(BaseHTTPRequestHandler):
         m, p = self.command, u.path
         body = json.loads(raw) if raw and "json" in (self.headers.get("Content-Type") or "") else {}
         if p == "/mock/stats":
-            return self.reply({**STATS, "rules": RULES, "config": CONFIG, "chats": [c["name"] + ":" + c["status"] for c in CHATS.values()]})
+            return self.reply({**STATS, "rules": RULES, "config": CONFIG, "cron": CRON, "chats": [c["name"] + ":" + c["status"] for c in CHATS.values()]})
+        if p == "/mock/reset":
+            with LOCK:
+                for r in RUNS.values():
+                    r.stopped.set()
+                RUNS.clear()
+                CHATS.clear()
+                CHATS.update(copy.deepcopy(SEED[0]))
+                MSGS.clear()
+                MSGS.update(copy.deepcopy(SEED[1]))
+                SLOT.update(provider_id="mock", model="mock-large")
+            return self.reply({})
         if p == "/mock/expire":
             globals()["TOKEN"] = "mock-" + uuid.uuid4().hex
             return self.reply({})
@@ -307,9 +346,9 @@ class H(BaseHTTPRequestHandler):
             path = "/" + unquote(unquote(p[len("/api/files/preview/"):]))
             return self.reply(FILES[path], 200, "application/octet-stream") if path in FILES else self.err(404, "Not found")
         g = re.fullmatch(r"/api/agents/([^/]+)(/.*)", p)
-        return self.agent(m, g[2], q, body, raw) if g else self.err(404, "no route " + p)
+        return self.agent(m, g[2], q, body, raw, unquote(g[1])) if g else self.err(404, "no route " + p)
 
-    def agent(self, m, p, q, body, raw):
+    def agent(self, m, p, q, body, raw, who):
         if p == "/console/chat":
             chat = next((c for c in CHATS.values() if c["session_id"] == body["session_id"]), None)
             run = RUNS.get(chat["id"]) if chat else None
@@ -340,13 +379,13 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"url": path, "file_name": name, "size": len(data)})
         if p == "/chats":
             if m == "POST":
-                cid = add_chat(body["name"])
+                cid = add_chat(body["name"], agent=who)
                 CHATS[cid].update(session_id=body["session_id"], meta=body.get("meta") or {})
                 return self.reply(CHATS[cid])
             want = q.get("archived") == "true"
-            return self.reply([c for c in CHATS.values() if bool(c["archived_at"]) == want])
+            return self.reply([c for c in CHATS.values() if bool(c["archived_at"]) == want and c["_agent"] == who])
         if p == "/chats/groups":
-            return self.reply([{"id": "default", "name": "Default", "kind": "default"}, {"id": "work", "name": "工作", "kind": "custom"}])
+            return self.reply([{"id": "default", "name": "Default", "kind": "default"}, {"id": "work", "name": "工作", "kind": "custom"} if who == "default" else {"id": "code", "name": "代码", "kind": "custom"}])
         if p == "/chats/thinking-default":
             return self.reply(self.thinking({"runtime_context": {"model": {"provider_id": q["provider_id"], "model": q["model"]}}} if q else {}))
         if g := re.fullmatch(r"/chats/([^/]+)(/.*)?", p):
@@ -394,6 +433,11 @@ class H(BaseHTTPRequestHandler):
             it = next(t for t in TOOLS if t["name"] == g[1]) if g[1] else MCP[0]
             it["enabled"] = not it["enabled"]
             return self.reply(it)
+        if m == "PUT" and p == "/cron/jobs/job1":
+            if len((body["schedule"].get("cron") or "").split()) != 5 and body["schedule"]["type"] == "cron":
+                return self.err(422, "cron must have 5 fields")
+            CRON[0] = body
+            return self.reply(body)
         if g := re.fullmatch(r"/cron/jobs/([^/]+)/(pause|resume|run)", p):
             if g[2] != "run":
                 CRON[0]["enabled"] = g[2] == "resume"

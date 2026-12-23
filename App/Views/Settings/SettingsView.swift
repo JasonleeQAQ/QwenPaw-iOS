@@ -232,18 +232,25 @@ struct CronView: View {
     @State private var jobs: [CronJob]?
     @State private var message: String?
     @State private var running: CronJob?
+    @State private var editing: CronJob?
 
     var body: some View {
         Loadable(load: { try await workspace.api.cronJobs(agent: agent) }, value: $jobs) { jobs in
             List(jobs) { job in
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(job.name)
-                        Text(job.schedule).font(.caption).foregroundStyle(.secondary)
-                        if !job.enabled { Text("已暂停").font(.caption).foregroundStyle(.orange) }
+                    Button { editing = job } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(job.name)
+                            Text(job.schedule).font(.caption).foregroundStyle(.secondary)
+                            if !job.enabled { Text("已暂停").font(.caption).foregroundStyle(.orange) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
                     }
-                    Spacer()
+                    .buttonStyle(.plain)
+                    .accessibilityHint("编辑任务")
                     Menu {
+                        Button("编辑", systemImage: "pencil") { editing = job }
                         Button("立即运行", systemImage: "play") { running = job }
                         if job.enabled { Button("暂停", systemImage: "pause") { act(job, "pause", "已暂停") } }
                         else { Button("恢复", systemImage: "arrow.clockwise") { act(job, "resume", "已恢复") } }
@@ -254,6 +261,11 @@ struct CronView: View {
             .overlay { if jobs.isEmpty { ContentUnavailableView("没有定时任务", systemImage: "clock") } }
         }
         .navigationTitle("定时任务")
+        .navigationDestination(item: $editing) { job in
+            CronEditor(agent: agent, job: job) {
+                if let list = try? await workspace.api.cronJobs(agent: agent) { jobs = list }
+            }
+        }
         .confirmationDialog("立即运行“\(running?.name ?? "")”？", isPresented: .init(get: { running != nil }, set: { if !$0 { running = nil } }),
                             titleVisibility: .visible) {
             Button("运行") { if let job = running { act(job, "run", "已开始运行") } }

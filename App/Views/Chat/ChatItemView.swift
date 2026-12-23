@@ -8,7 +8,9 @@ extension EnvironmentValues { @Entry var openImage = OpenImageAction { _ in } }
 
 struct ChatItemView: View, @MainActor Equatable {
     let item: ChatItem
-    static func == (a: Self, b: Self) -> Bool { a.item == b.item }
+    /// 只有一段回复的末尾才放复制按钮；夹在工具之间的短句长按复制。
+    var showsCopy = true
+    static func == (a: Self, b: Self) -> Bool { a.item == b.item && a.showsCopy == b.showsCopy }
 
     var body: some View {
         switch item.body {
@@ -30,7 +32,7 @@ struct ChatItemView: View, @MainActor Equatable {
         case .assistant(let source, let blocks):
             VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(blocks: blocks)
-                CopyIconButton(text: source)
+                if showsCopy { CopyIconButton(text: source) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .attachments(let files):
@@ -76,13 +78,14 @@ struct ReasoningView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { expanded.toggle() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "brain").symbolEffect(.pulse, isActive: active)
+                HStack(spacing: 10) {
+                    Image(systemName: "brain").font(.footnote).symbolEffect(.pulse, isActive: active).frame(width: 20)
                     Text(active ? "正在思考" : "思考过程")
+                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
-                .frame(minHeight: 32).contentShape(.rect)
+                .frame(minHeight: 36).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "已展开" : "已折叠")
@@ -104,17 +107,18 @@ struct ToolCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 10) {
-                    icon.frame(minWidth: 20)
-                    Text(card.name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    icon.frame(width: 20)
+                    Text(card.name).foregroundStyle(card.state == .failed ? Color.red : .primary).layoutPriority(1)
+                    Text(card.detail).font(.footnote.monospaced()).foregroundStyle(.secondary).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    Text(stateText).font(.caption).foregroundStyle(.secondary)
                     Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .frame(minHeight: 28).contentShape(.rect)
+                .font(.subheadline).lineLimit(1)
+                .frame(minHeight: 36).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("工具 \(card.name)，\(stateText)")
+            .accessibilityLabel("\(card.name)，\(stateText)")
             .accessibilityValue(expanded ? "已展开" : "已折叠")
             if expanded {
                 if !card.arguments.isEmpty { section("参数", card.arguments) }
@@ -123,8 +127,8 @@ struct ToolCardView: View {
             }
             if !card.attachments.isEmpty { AttachmentsView(files: card.attachments, alignment: .leading) }
         }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
+        .padding(expanded ? 12 : 0)
+        .background(Color.primary.opacity(expanded ? 0.06 : 0), in: .rect(cornerRadius: 16))
     }
 
     private var stateText: String {
@@ -133,10 +137,10 @@ struct ToolCardView: View {
 
     @ViewBuilder private var icon: some View {
         switch card.state {
-        case .running: ProgressView().controlSize(.small)
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-        case .stopped: Image(systemName: "minus.circle").foregroundStyle(.secondary)
+        case .running: ProgressView().controlSize(.mini)
+        case .done: Image(systemName: "chevron.left.forwardslash.chevron.right").font(.caption).foregroundStyle(.secondary)
+        case .failed: Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.red)
+        case .stopped: Image(systemName: "minus.circle").font(.footnote).foregroundStyle(.secondary)
         }
     }
 

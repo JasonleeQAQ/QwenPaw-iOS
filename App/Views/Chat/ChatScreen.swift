@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ChatScreen: View {
+    @Environment(AppModel.self) private var app
     @Environment(Workspace.self) private var workspace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var conversation: Conversation
@@ -10,17 +11,15 @@ struct ChatScreen: View {
     /// 用户没有上翻时才跟随新内容滚动。
     @State private var following = true
     @State private var nearBottom = true
-    @State private var showPicker = false
     @State private var viewer: Attachment?
     @State private var confirmOff = false
 
     var body: some View {
         content
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(Color.canvas.ignoresSafeArea())
             .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .sheet(isPresented: $showPicker) { ModelSheet(conversation: conversation) }
             .fullScreenCover(item: $viewer) { ImageViewer(attachment: $0) }
             .environment(\.openImage, OpenImageAction { viewer = $0 })
             .alert("提示", isPresented: .init(get: { conversation.alert != nil }, set: { if !$0 { conversation.alert = nil } })) {
@@ -51,11 +50,10 @@ struct ChatScreen: View {
 
     private var emptyState: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                Image(systemName: "pawprint.fill").font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(workspace.agent?.name ?? "QwenPaw").font(.title2.bold())
-                Text(workspace.agent.flatMap { $0.summary.isEmpty ? nil : $0.summary } ?? "发一条消息，开始新的会话")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            VStack(spacing: 20) {
+                Image(systemName: "pawprint.fill").font(.system(size: 40)).foregroundStyle(.tint).accessibilityHidden(true)
+                Text(Greeting.text(hour: Calendar.current.component(.hour, from: .now), name: app.username))
+                    .font(.title).fontDesign(.serif).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(32)
             .frame(maxWidth: .infinity)
@@ -76,13 +74,15 @@ struct ChatScreen: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .disabled(conversation.isBusy || conversation.loadingOlder)
                 }
-                ForEach(conversation.historyItems) { ChatItemView(item: $0).equatable().id($0.id) }
-                ForEach(conversation.liveItems) { ChatItemView(item: $0).equatable().id($0.id) }
+                VStack(alignment: .leading, spacing: 0) {
+                    rows(conversation.historyItems, before: nil, after: conversation.liveItems.first)
+                    rows(conversation.liveItems, before: conversation.historyItems.last, after: nil)
+                }
+                .scrollTargetLayout()
                 // 放在可滚动内容里：大字号、横屏或键盘弹出时也不会盖住导航栏和输入框。
                 ForEach(workspace.approvals(for: conversation)) { ApprovalCard(approval: $0) }
                 status
             }
-            .scrollTargetLayout()
             .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
@@ -105,6 +105,15 @@ struct ChatScreen: View {
             case .idle: if nearBottom { following = true }
             default: break
             }
+        }
+    }
+
+    private func rows(_ items: [ChatItem], before: ChatItem?, after: ChatItem?) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+            let next = i + 1 < items.count ? items[i + 1] : after
+            ChatItemView(item: item, showsCopy: next?.isProcess != true).equatable()
+                .padding(.top, ChatItem.gap(after: i > 0 ? items[i - 1] : before, item))
+                .id(item.id)
         }
     }
 
@@ -182,32 +191,15 @@ struct ChatScreen: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button(action: openDrawer) {
-                Image(systemName: "line.3.horizontal")
+                MenuIcon()
             }
             .badge(workspace.otherApprovals.count)
             .accessibilityLabel(workspace.otherApprovals.isEmpty ? "会话列表" : "会话列表，\(workspace.otherApprovals.count) 项待审批")
         }
-        ToolbarItem(placement: .principal) {
-            Button { showPicker = true } label: {
-                VStack(spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(workspace.agents.first { $0.id == conversation.agentID }?.name ?? "智能体").font(.headline)
-                        Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
-                    }
-                    if let model { Text(model).font(.caption2).foregroundStyle(.secondary) }
-                }
-                .lineLimit(1)
-                .padding(.horizontal, 14).padding(.vertical, 5)
-                .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .accessibilityLabel("切换智能体与模型")
-            .accessibilityValue(model ?? "")
-        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if conversation.chat != nil {
+                Button { workspace.newChat() } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("新会话")
                 Menu {
                     if let usage = conversation.usage {
                         Section { Text("上下文 \(usage.used.formatted()) / \(usage.limit.formatted())（\(usage.ratio.formatted(.percent.precision(.fractionLength(0))))）") }
@@ -222,8 +214,6 @@ struct ChatScreen: View {
                     }
                 } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("会话选项")
-                Button { workspace.newChat() } label: { Image(systemName: "square.and.pencil") }
-                    .accessibilityLabel("新会话")
             }
         }
     }
@@ -238,11 +228,6 @@ struct ChatScreen: View {
     }
     @ViewBuilder private func choice(_ title: String, _ on: Bool) -> some View {
         if on { Label(title, systemImage: "checkmark") } else { Text(title) }
-    }
-
-    private var model: String? {
-        (conversation.pendingModel ?? conversation.chat?.model
-            ?? workspace.agents.first { $0.id == conversation.agentID }?.activeModel ?? workspace.globalModel)?.model
     }
 }
 

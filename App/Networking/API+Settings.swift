@@ -4,6 +4,7 @@ struct ModelOption: Identifiable, Hashable, Sendable {
     let slot: ModelSlot
     let name: String
     let providerName: String
+    var isLocal = false
     var id: ModelSlot { slot }
 }
 
@@ -67,15 +68,16 @@ struct CronJob: Identifiable, Hashable, Sendable {
     let name: String
     let enabled: Bool
     let schedule: String
+    let raw: JSONValue
 
     init?(_ j: JSONValue) {
         guard let id = j["id"]?.string else { return nil }
         self.id = id
+        raw = j
         name = j["name"]?.string ?? id
         enabled = j["enabled"]?.bool ?? true
-        let s = j["schedule"]
-        let when = s?["type"]?.string == "once" ? "单次 " + (s?["run_at"]?.string ?? "") : (s?["cron"]?.string ?? "")
-        schedule = [when, s?["timezone"]?.string].compactMap { $0 }.joined(separator: " · ")
+        let draft = CronDraft(j)
+        schedule = draft.summary + " · " + draft.timezone
     }
 }
 
@@ -152,7 +154,8 @@ extension APIClient {
                 guard let id = m["id"]?.string, (m["model_type"]?.string ?? "chat") == "chat" else { return nil }
                 let slot = ModelSlot(provider: pid, model: id)
                 guard seen.insert(slot).inserted else { return nil }
-                return ModelOption(slot: slot, name: m["name"]?.string ?? id, providerName: p["name"]?.string ?? pid)
+                return ModelOption(slot: slot, name: m["name"]?.string ?? id, providerName: p["name"]?.string ?? pid,
+                                   isLocal: p["is_local"]?.bool ?? false)
             }
         }
     }
@@ -217,6 +220,14 @@ extension APIClient {
 
     func cronJobs(agent: String) async throws -> [CronJob] {
         (try await send("GET", Self.agentPath(agent, "/cron/jobs")).array ?? []).compactMap(CronJob.init)
+    }
+
+    /// PUT 是整体覆盖：先取最新原文，只写入用户改动的字段。
+    func updateCron(agent: String, job: String, from old: CronDraft, to new: CronDraft) async throws {
+        let path = Self.agentPath(agent, "/cron/jobs")
+        let list = try await send("GET", path).array ?? []
+        guard let latest = list.first(where: { $0["id"]?.string == job }) else { throw APIError.message("这个任务已不存在") }
+        try await send("PUT", path + "/" + PathCoding.segment(job), body: new.applied(to: latest, original: old))
     }
 
     func cron(agent: String, job: String, action: String) async throws {

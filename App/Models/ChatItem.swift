@@ -23,6 +23,8 @@ struct ToolCard: Hashable, Sendable {
     var callID: String
     var name: String
     var arguments: String
+    /// 工具名后面的一行摘要，如实际命令。
+    var detail = ""
     var output: String
     var attachments: [Attachment]
     var state: State
@@ -39,6 +41,18 @@ struct ChatItem: Identifiable, Hashable, Sendable {
     }
     let id: String
     var body: Body
+
+    /// 思考和工具调用属于过程，连续出现时排成一组。
+    var isProcess: Bool {
+        switch body { case .reasoning, .tool: true; default: false }
+    }
+
+    /// 与上一条的间距。
+    static func gap(after previous: ChatItem?, _ item: ChatItem) -> CGFloat {
+        guard let previous else { return 0 }
+        if previous.isProcess, item.isProcess { return 2 }
+        return previous.isProcess || item.isProcess ? 10 : 18
+    }
 }
 
 enum ChatItemBuilder {
@@ -84,7 +98,9 @@ enum ChatItemBuilder {
                 guard case .tool(var card) = items[index].body else { continue }
                 if let name = data?["name"]?.string, !name.isEmpty { card.name = name }
                 if m.isToolCall {
-                    card.arguments = clip(pretty(data?["arguments"]))
+                    let (shown, parsed) = pretty(data?["arguments"])
+                    card.arguments = clip(shown)
+                    card.detail = detail(parsed)
                 } else {
                     let raw = data?["output"]
                     if let hit = cache.outputs[m.id], hit.0 == raw {
@@ -103,7 +119,11 @@ enum ChatItemBuilder {
             }
 
             var text = m.content.compactMap(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-            if m.role != "user" { text = stripHeadlines(text) }
+            if m.role != "user" {
+                text = stripHeadlines(text)
+                // 工具调用之间常有只含换行的消息，显示出来只剩一个复制按钮。
+                if text.allSatisfy(\.isWhitespace) { text = "" }
+            }
             let files = m.content.compactMap(attachment)
             switch m.type {
             case "message", "result":
@@ -147,14 +167,21 @@ enum ChatItemBuilder {
         return Attachment(kind: kind, url: url, name: c.fileName)
     }
 
-    private static func pretty(_ value: JSONValue?) -> String {
-        guard let value else { return "" }
+    /// 参数里最能说明在做什么的那一项，压成一行。
+    static func detail(_ arguments: JSONValue?) -> String {
+        let keys = ["command", "cmd", "query", "pattern", "url", "file_path", "image_path", "video_path", "path", "to_agent", "action"]
+        guard let text = keys.lazy.compactMap({ arguments?[$0]?.string }).first(where: { !$0.isEmpty }) else { return "" }
+        return String(text.prefix(400).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(160))
+    }
+
+    private static func pretty(_ value: JSONValue?) -> (String, JSONValue?) {
+        guard let value else { return ("", nil) }
         if case .string(let s) = value {
             // 参数是 JSON 字符串；流式过程中不完整，解析失败就原样显示。
-            if s.utf8.count < 100_000, let j = try? JSONValue.parse(Data(s.utf8)), j.object != nil { return j.displayText }
-            return s
+            if s.utf8.count < 100_000, let j = try? JSONValue.parse(Data(s.utf8)), j.object != nil { return (j.displayText, j) }
+            return (s, nil)
         }
-        return value.displayText
+        return (value.displayText, value)
     }
 
     private static func output(_ value: JSONValue?) -> (String, [Attachment]) {

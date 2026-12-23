@@ -1,31 +1,11 @@
 import SwiftUI
 
-enum ChatSection {
-    static func group(_ chats: [Chat], now: Date = .now, calendar: Calendar = .current) -> [(title: String, chats: [Chat])] {
-        let today = calendar.startOfDay(for: now)
-        func title(_ c: Chat) -> String {
-            if c.pinned { return "置顶" }
-            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: c.updatedAt), to: today).day ?? 999
-            return switch days {
-            case ...0: "今天"
-            case 1: "昨天"
-            case 2...7: "最近 7 天"
-            case 8...30: "最近 30 天"
-            default: "更早"
-            }
-        }
-        let order = ["置顶", "今天", "昨天", "最近 7 天", "最近 30 天", "更早"]
-        let buckets = Dictionary(grouping: chats, by: title)
-        return order.compactMap { t in buckets[t].map { (t, $0) } }
-    }
-}
-
 struct SidebarView: View {
     @Environment(Workspace.self) private var workspace
     let close: () -> Void
     let openSettings: () -> Void
     @State private var search = ""
-    @State private var groupFilter: String?
+    @State private var pinnedOpen = true
     @State private var renaming: Chat?
     @State private var newName = ""
     @State private var deleting: Chat?
@@ -33,7 +13,7 @@ struct SidebarView: View {
     private var filtered: [Chat] {
         workspace.chats.filter {
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-                && (groupFilter == nil || $0.groupID == groupFilter)
+                && (workspace.groupFilter == nil || $0.groupID == workspace.groupFilter)
         }
     }
 
@@ -55,48 +35,70 @@ struct SidebarView: View {
         } message: { Text("服务器上的聊天记录会一并删除，无法恢复。") }
     }
 
+    /// 左上角的智能体名字就是切换入口。
     private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("搜索会话", text: $search).autocorrectionDisabled().submitLabel(.search)
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .accessibilityLabel("清除搜索")
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Color(.secondarySystemBackground), in: .capsule)
-            if workspace.groups.count > 1 {
-                Menu {
-                    Picker("分组", selection: $groupFilter) {
-                        Text("全部会话").tag(String?.none)
-                        ForEach(workspace.groups) { Text($0.name).tag(Optional($0.id)) }
-                    }
+        Menu {
+            ForEach(workspace.agents) { a in
+                Button {
+                    search = ""
+                    Task { await workspace.select(agent: a.id) }
                 } label: {
-                    Image(systemName: groupFilter == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                        .frame(width: 44, height: 44)
+                    Text(a.name)
+                    if !a.summary.isEmpty { Text(a.summary) }
+                    if a.id == workspace.agentID { Image(systemName: "checkmark") }
                 }
-                .accessibilityLabel("按分组筛选")
             }
+        } label: {
+            HStack(spacing: 8) {
+                Text(workspace.agent?.name ?? "智能体").font(.title).fontWeight(.medium).fontDesign(.serif).lineLimit(1)
+                Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换智能体")
+        .accessibilityValue(workspace.agent?.name ?? "")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 12)
     }
 
     private var list: some View {
-        List {
-            if !workspace.otherApprovals.isEmpty {
-                Section("其他会话待审批") {
-                    ForEach(workspace.otherApprovals) { ApprovalCard(approval: $0).listRowSeparator(.hidden) }
+        let pinned = filtered.filter(\.pinned), recent = filtered.filter { !$0.pinned }
+        return List {
+            Group {
+                if !workspace.otherApprovals.isEmpty {
+                    title("其他会话待审批")
+                    ForEach(workspace.otherApprovals) { ApprovalCard(approval: $0) }
                 }
-            }
-            ForEach(ChatSection.group(filtered), id: \.title) { section in
-                Section(section.title) {
-                    ForEach(section.chats) { row($0) }
+                if !pinned.isEmpty {
+                    Button { withAnimation { pinnedOpen.toggle() } } label: {
+                        HStack {
+                            title("已置顶")
+                            Spacer()
+                            Image(systemName: "chevron.up").font(.footnote.bold()).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(pinnedOpen ? 0 : 180))
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(pinnedOpen ? "已展开" : "已收起")
+                    if pinnedOpen { ForEach(pinned) { row($0) } }
                 }
+                HStack {
+                    title(filterName.map { "最近 · " + $0 } ?? "最近")
+                    Spacer()
+                    if workspace.groups.count > 1 { filterMenu }
+                }
+                ForEach(recent) { row($0) }
+                if filtered.isEmpty, workspace.listLoaded { empty }
             }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(.init(top: 0, leading: 24, bottom: 0, trailing: 24))
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 10)
         .refreshable { await workspace.refreshChats() }
         .overlay {
             if let error = workspace.listError, workspace.chats.isEmpty {
@@ -105,13 +107,45 @@ struct SidebarView: View {
                 } description: { Text(error) } actions: {
                     Button("重试") { Task { await workspace.refreshChats() } }
                 }
-            } else if !workspace.listLoaded {
-                ProgressView()
-            } else if filtered.isEmpty {
-                if search.isEmpty { ContentUnavailableView("还没有会话", systemImage: "bubble.left.and.bubble.right") }
-                else { ContentUnavailableView.search(text: search) }
-            }
+            } else if !workspace.listLoaded { ProgressView() }
         }
+    }
+
+    private var filterName: String? { workspace.groups.first { $0.id == workspace.groupFilter }?.name }
+
+    private var filterMenu: some View {
+        @Bindable var workspace = workspace
+        return Menu {
+            Picker("分组", selection: $workspace.groupFilter) {
+                Text("全部会话").tag(String?.none)
+                ForEach(workspace.groups) { Text($0.name).tag(Optional($0.id)) }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .foregroundStyle(workspace.groupFilter == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                .frame(width: 44, height: 44, alignment: .trailing).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("按分组筛选")
+        .accessibilityValue(filterName ?? "全部会话")
+    }
+
+    /// 说清楚是真的没有，还是被搜索或分组筛掉了。
+    private var empty: some View {
+        VStack(spacing: 12) {
+            if !search.isEmpty { Text("没有找到“\(search)”") }
+            else if let filterName {
+                Text("“\(filterName)”分组里没有会话")
+                Button("显示全部会话") { workspace.groupFilter = nil }.buttonStyle(.bordered)
+            } else { Text("还没有会话") }
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity).padding(.top, 60)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).frame(minHeight: 44)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ chat: Chat) -> some View {
@@ -136,13 +170,11 @@ struct SidebarView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("运行中")
                 }
             }
-            .padding(.vertical, 4)
+            .frame(minHeight: 48)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(selected ? Color.accentColor.opacity(0.12) : Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(.init(top: 6, leading: 16, bottom: 6, trailing: 20))
+        .listRowBackground(RoundedRectangle(cornerRadius: 14).fill(selected ? Color.primary.opacity(0.07) : .clear).padding(.horizontal, 12))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("重命名", systemImage: "pencil") { newName = chat.name; renaming = chat }
@@ -165,16 +197,34 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        HStack {
-            Button { openSettings() } label: { Label("设置", systemImage: "gearshape").padding(.vertical, 4) }
-                .buttonStyle(.glass)
-            Spacer()
-            Button { workspace.newChat(); close() } label: { Label("新会话", systemImage: "square.and.pencil").padding(.vertical, 4) }
-                .buttonStyle(.glassProminent)
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 48, height: 48).contentShape(.circle)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("设置")
+                HStack(spacing: 6) {
+                    TextField("搜索", text: $search).autocorrectionDisabled().submitLabel(.search)
+                        .accessibilityLabel("搜索会话")
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .accessibilityLabel("清除搜索")
+                    }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 48)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                Button { workspace.newChat(); close() } label: {
+                    Image(systemName: "square.and.pencil").font(.system(size: 20, weight: .medium)).frame(width: 48, height: 48)
+                        .foregroundStyle(Color(.systemBackground)).contentShape(.circle)
+                }
+                .glassEffect(.regular.tint(Color(.label)).interactive(), in: .circle)
+                .accessibilityLabel("新会话")
+            }
         }
-        .lineLimit(1)
+        .buttonStyle(.plain)
         // 底部浮动按钮过大会遮住列表；完整文字仍由辅助功能标签提供。
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, 20).padding(.vertical, 8)
     }
 }

@@ -4,17 +4,20 @@ import XCTest
 @MainActor
 final class FlowTests: XCTestCase {
     private var app: XCUIApplication!
+    private let server = "http://127.0.0.1:8099"
 
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        // 每条用例从同一份数据开始，互不影响。
+        _ = try await URLSession.shared.data(from: URL(string: server + "/mock/reset")!)
     }
 
     private func launch(_ extra: [String] = []) {
-        app.launchArguments = ["-server", "http://127.0.0.1:8099"] + extra
+        app.launchArguments = ["-server", server] + extra
         app.launch()
         let user = app.textFields["必填"]
-        let composer = app.textFields["composer.text"].firstMatch
+        let composer = composerField
         let deadline = Date.now.addingTimeInterval(15)
         while Date.now < deadline, !user.exists, !composer.exists { usleep(200_000) }
         if user.exists {
@@ -50,7 +53,7 @@ final class FlowTests: XCTestCase {
     }
 
     private func stats() async throws -> [String: Any] {
-        let (d, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:8099/mock/stats")!)
+        let (d, _) = try await URLSession.shared.data(from: URL(string: server + "/mock/stats")!)
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: d) as? [String: Any])
     }
 
@@ -117,7 +120,7 @@ final class FlowTests: XCTestCase {
         XCTAssert(app.buttons["发送"].waitForExistence(timeout: 60))
         for round in 1...2 {
             send("长任务，滚动测试第 \(round) 次。" + String(repeating: "这是一段会占好几行的文字，", count: 5))
-            let tool = app.buttons.matching(NSPredicate(format: "label == 'execute_shell_command，运行中' OR label == '工具 execute_shell_command，运行中'")).firstMatch
+            let tool = app.buttons.matching(NSPredicate(format: "label == 'execute_shell_command，运行中'")).firstMatch
             XCTAssert(tool.waitForExistence(timeout: 10))
             try await Task.sleep(for: .seconds(2))
             shot("scroll-\(round)")
@@ -142,6 +145,7 @@ final class FlowTests: XCTestCase {
         shot("drawer")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH '标题：切换长任务' OR label BEGINSWITH '切换长任务'")).firstMatch.tap()
         see("长任务已完成", 20)
+        shot("switched")
         XCTAssertEqual(count("切换长任务"), 1)
         XCTAssertEqual(count("开始执行长任务。"), 1)
     }
@@ -154,7 +158,7 @@ final class FlowTests: XCTestCase {
     func testHistoryPagingAndReadOnlyChannel() {
         launch()
         openDrawer()
-        app.buttons["示例：历史分页"].tap()
+        app.buttons["示例：历史分页"].firstMatch.tap()
         see("历史回答 12")
         for _ in 0..<12 where !app.buttons["加载更早的消息"].isHittable { app.swipeDown(velocity: .fast) }
         shot("scrolled-up")
@@ -211,12 +215,123 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(before as NSDictionary, after as NSDictionary)
     }
 
-    func testModelSheetAndToggleRollback() {
+    private func button(_ prefix: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// 供应商默认收起；在线与本地分开；选中的模型和强度显示在输入框里。
+    func testModelPickerFromComposer() {
         launch()
-        app.buttons["切换智能体与模型"].tap()
+        shot("collapsed")
+        XCTAssertFalse(app.buttons["模型与思考强度"].exists)
+        composerField.tap()
+        XCTAssert(app.buttons["模型与思考强度"].waitForExistence(timeout: 5))
+        shot("expanded")
+        app.buttons["模型与思考强度"].tap()
+        XCTAssert(button("OpenRouter，1 个模型").waitForExistence(timeout: 5))
         see("思考强度")
-        shot("model-sheet")
+        XCTAssertFalse(button("Router 1").exists)
+        XCTAssertFalse(button("Ollama").exists)
+        shot("model-collapsed")
+        button("OpenRouter，1 个模型").tap()
+        XCTAssert(button("Router 1").waitForExistence(timeout: 5))
+        shot("model-open")
+        app.buttons["本地"].tap()
+        XCTAssert(button("Ollama，1 个模型").waitForExistence(timeout: 5))
+        XCTAssertFalse(button("OpenRouter").exists)
+        app.buttons["在线"].tap()
+        button("Router 1").tap()
         app.buttons["完成"].tap()
+        let pill = app.buttons["模型与思考强度"]
+        composerField.tap()
+        let value = NSPredicate(format: "value CONTAINS 'lab/router-1'")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: value, object: pill)], timeout: 5), .completed)
+        shot("model-chosen")
+    }
+
+    /// 回归：带着分组筛选切换智能体，列表不能变空。
+    func testSwitchingAgentsKeepsChatList() {
+        launch()
+        openDrawer()
+        XCTAssert(app.buttons["昨天的会话"].waitForExistence(timeout: 5))
+        shot("sidebar")
+        app.buttons["按分组筛选"].tap()
+        app.buttons["工作"].tap()
+        XCTAssert(app.buttons["工作分组的会话"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["昨天的会话"].waitForNonExistence(timeout: 5))
+        app.buttons["切换智能体"].tap()
+        shot("agents")
+        button("代码助手").tap()
+        XCTAssert(app.buttons["代码助手的会话"].waitForExistence(timeout: 5))
+        app.buttons["切换智能体"].tap()
+        button("默认助手").tap()
+        XCTAssert(app.buttons["昨天的会话"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["代码助手的会话"].exists)
+    }
+
+    func testEditCronOnlyChangesTarget() async throws {
+        let beforeStats = try await stats()
+        var before = try XCTUnwrap((beforeStats["cron"] as? [[String: Any]])?.first)
+        launch()
+        openDrawer()
+        app.buttons["设置"].tap()
+        app.buttons["定时任务"].tap()
+        let row = button("每日摘要")
+        XCTAssert(row.waitForExistence(timeout: 5))
+        shot("cron-list")
+        row.tap()
+        let content = app.descendants(matching: .any)["cron.content"].firstMatch
+        XCTAssert(content.waitForExistence(timeout: 5))
+        content.tap()
+        content.typeText("改")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '频率'")).firstMatch.tap()
+        app.buttons["每小时"].tap()
+        shot("cron-edit")
+        app.buttons["保存"].tap()
+        XCTAssert(row.waitForExistence(timeout: 5))
+        see("每小时")
+        let afterStats = try await stats()
+        var after = try XCTUnwrap((afterStats["cron"] as? [[String: Any]])?.first)
+        XCTAssertEqual((after["schedule"] as? [String: Any])?["cron"] as? String, "0 * * * *")
+        XCTAssertEqual((after["schedule"] as? [String: Any])?["timezone"] as? String, "Asia/Shanghai")
+        XCTAssert("\(after["request"] ?? "")".contains("future"))
+        for k in ["schedule", "request"] { before[k] = nil; after[k] = nil }
+        XCTAssertEqual(before as NSDictionary, after as NSDictionary)
+    }
+
+    /// 工具之间的空白回复不显示；复制按钮只在最后一段回复下面。
+    func testToolRowsAreGrouped() {
+        launch()
+        openDrawer()
+        app.buttons["连续工具"].tap()
+        see("日志正常，没有报错")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == '复制回复'")).count, 1)
+        shot("tools")
+    }
+
+    /// 剪贴板里是图片时，长按输入框要有“粘贴”，粘贴后直接上传。
+    func testPasteImage() async throws {
+        launch()
+        let image = UIGraphicsImageRenderer(size: .init(width: 120, height: 80)).image { c in
+            UIColor.systemOrange.setFill(); c.fill(.init(x: 0, y: 0, width: 120, height: 80))
+        }
+        UIPasteboard.general.image = image
+        composerField.tap()
+        try await Task.sleep(for: .seconds(1))
+        composerField.press(forDuration: 1.2)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'粘贴', 'Paste'}")).firstMatch
+        XCTAssert(paste.waitForExistence(timeout: 5))
+        shot("paste-menu")
+        paste.tap()
+        see("已就绪")
+        shot("pasted")
+        app.buttons["发送"].tap()
+        see("点按查看大图")
+        XCTAssert(app.buttons["停止生成"].waitForNonExistence(timeout: 30))
+    }
+
+    func testToggleRollback() {
+        launch()
         openDrawer()
         app.buttons["设置"].tap()
         app.buttons["工具"].tap()
@@ -226,7 +341,7 @@ final class FlowTests: XCTestCase {
         see("操作失败")
         app.alerts.buttons["好"].tap()
         XCTAssertEqual(toggle.value as? String, "1")
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["工具"].buttons.firstMatch.tap()
         app.buttons["MCP"].tap()
         see("Demo MCP")
         XCTAssertFalse(app.debugDescription.contains("MOCK-SECRET"))

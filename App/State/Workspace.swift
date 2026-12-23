@@ -16,6 +16,8 @@ final class Workspace {
     private(set) var approvals: [PendingApproval] = []
     private(set) var online = true
     private(set) var globalModel: ModelSlot?
+    /// 侧边栏的分组筛选。分组属于各个智能体，切换智能体后必须清空，否则列表会被筛成空的。
+    var groupFilter: String?
     var alert: String?
 
     @ObservationIgnored private var open: [Conversation] = []
@@ -45,6 +47,11 @@ final class Workspace {
 
     var agent: Agent? { agents.first { $0.id == agentID } }
 
+    /// 会话实际使用的模型：未发送的选择 → 会话自己的 → 智能体默认 → 全局默认。
+    func model(for c: Conversation) -> ModelSlot? {
+        c.pendingModel ?? c.chat?.model ?? agents.first { $0.id == c.agentID }?.activeModel ?? globalModel
+    }
+
     // MARK: 智能体
 
     func load() async {
@@ -68,6 +75,7 @@ final class Workspace {
         Preferences.lastAgentID = id
         chats = []
         groups = []
+        groupFilter = nil
         listLoaded = false
         newChat()
         await refreshChats()
@@ -88,7 +96,10 @@ final class Workspace {
             let newGroups = await g
             guard agent == agentID else { return }
             apply(list)
-            if let newGroups { groups = newGroups }
+            if let newGroups {
+                groups = newGroups
+                if let f = groupFilter, !newGroups.contains(where: { $0.id == f }) { groupFilter = nil }
+            }
             listError = nil
             listLoaded = true
             updatePolling()

@@ -224,3 +224,78 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         if case .code(_, let t) = MarkdownParser.parse("```py\nprint(1)").first { #expect(t == "print(1)") } else { Issue.record("未识别") }
     }
 }
+
+@Suite struct CronDraftTests {
+    private func job(_ schedule: JSONValue, input: JSONValue = [["role": "user", "content": [["type": "text", "text": "原文"]]]]) -> JSONValue {
+        ["id": "a", "name": "任务", "task_type": "agent", "schedule": schedule, "request": ["input": input, "keep": 1], "dispatch": ["mode": "stream"]]
+    }
+
+    @Test(arguments: [("0 9 * * *", "每天 09:00"), ("30 8 * * mon,wed", "周一、周三 08:30"), ("0 9 * * 1-5", "周一、周二、周三、周四、周五 09:00"),
+                      ("*/15 * * * *", "每 15 分钟"), ("0 * * * *", "每小时"), ("5 7 3 * *", "每月 3 日 07:05"),
+                      ("0 9 1 1 *", "0 9 1 1 *"), ("0 9 * * mon#2", "0 9 * * mon#2"), ("7 * * * *", "7 * * * *"), ("0 9-17 * * *", "0 9-17 * * *")])
+    func parsesAndRoundTrips(cron: String, summary: String) {
+        let raw = job(["type": "cron", "cron": .string(cron), "timezone": "Europe/London"])
+        let d = CronDraft(raw)
+        #expect(d.summary == summary)
+        #expect(d.applied(to: raw, original: d) == raw)
+    }
+
+    @Test func editsOnlyTouchChangedFields() {
+        let raw = job(["type": "cron", "cron": "0 9 * * *", "timezone": "Europe/London", "future": 1])
+        let old = CronDraft(raw)
+        var new = old
+        new.content = "新内容"
+        new.time = CronDraft.wall(hour: 21, minute: 5)
+        let out = new.applied(to: raw, original: old)
+        #expect(out["schedule"]?["cron"] == "5 21 * * *")
+        #expect(out["schedule"]?["future"] == 1)
+        #expect(out["request"]?["keep"] == 1)
+        #expect(out["dispatch"] == raw["dispatch"])
+        #expect(CronDraft(out).content == "新内容")
+    }
+
+    /// 单次任务按任务时区的钟面时间编辑，夏令时与改时区都不能偏移。
+    @Test func onceKeepsWallClock() {
+        let raw = job(["type": "once", "run_at": "2026-07-01T09:00:00+01:00", "timezone": "Europe/London"])
+        let old = CronDraft(raw)
+        #expect(old.summary == "2026-7-1 09:00")
+        #expect(old.applied(to: raw, original: old) == raw)
+        var new = old
+        new.timezone = "Asia/Shanghai"
+        #expect(new.applied(to: raw, original: old)["schedule"]?["run_at"] == "2026-07-01T09:00:00+08:00")
+        let naive = CronDraft(job(["type": "once", "run_at": "2026-07-01T09:00:00", "timezone": "Asia/Shanghai"]))
+        #expect(naive.summary == "2026-7-1 09:00")
+    }
+
+    @Test func complexContentIsReadOnly() {
+        let raw = job(["type": "cron", "cron": "0 9 * * *"], input: [["role": "user", "content": [["type": "image", "image_url": "x"]]]])
+        #expect(CronDraft(raw).content == nil)
+        #expect(CronDraft(raw).problem == nil)
+    }
+}
+
+@Suite struct PasteTests {
+    @Test func pastedTypes() {
+        #expect(PastedItem.type(in: ["public.heic", "public.jpeg"])?.identifier == "public.heic")
+        #expect(PastedItem.type(in: ["public.url", "public.png"])?.identifier == "public.png")
+        #expect(PastedItem.type(in: ["com.adobe.pdf"])?.identifier == "com.adobe.pdf")
+        #expect(PastedItem.type(in: ["public.utf8-plain-text"]) == nil)
+        #expect(PastedItem.type(in: ["public.rtf", "com.apple.webarchive", "public.html"]) == nil)
+        #expect(PastedItem.type(in: []) == nil)
+    }
+}
+
+@Suite struct ToolRowTests {
+    /// 只含换行的回复不显示，否则界面上只剩一个复制按钮。
+    @Test func blankRepliesAreHidden() {
+        let call = WireContent(["type": "data", "data": ["call_id": "c", "name": "execute_shell_command", "arguments": "{\"command\":\"cd /tmp\\n  ls\"}"]])!
+        let items = ChatItemBuilder.build([
+            WireMessage(id: "a", role: "assistant", content: [WireContent(text: "\n\n")]),
+            WireMessage(id: "r", type: "reasoning", role: "assistant", content: [WireContent(text: " \n")]),
+            WireMessage(id: "b", type: "plugin_call", role: "assistant", content: [call]),
+        ], live: false)
+        #expect(items.count == 1)
+        guard case .tool(let card) = items.first?.body else { Issue.record("应为工具"); return }
+        #expect(card.detail == "cd /tmp ls")
+    }
+}

@@ -28,6 +28,8 @@ final class Conversation: Identifiable {
     var uploads: [Upload] = []
     var pendingModel: ModelSlot?
     var pendingThinking: String?
+    /// 当前模型支持的思考强度与取值，输入框展开时读取。
+    var thinking: ThinkingInfo?
 
     struct Upload: Identifiable, Equatable {
         enum State: Equatable { case uploading, ready(Attachment), failed(String) }
@@ -391,5 +393,22 @@ final class Conversation: Identifiable {
     func close() {
         runTask?.cancel()
         streamTask?.cancel()
+    }
+}
+
+// MARK: 思考强度
+
+extension Conversation {
+    func reloadThinking(_ api: APIClient) async {
+        // 读不到时输入框只显示模型名；具体错误在模型面板里展示。
+        if let t = try? await api.thinking(agent: agentID, chat: chat?.id, model: pendingModel) { thinking = t }
+    }
+
+    /// 输入框上显示的强度；模型不支持调整时为 nil。
+    var effort: String? {
+        guard let t = thinking, !t.options.isEmpty else { return nil }
+        let level = pendingThinking ?? t.level
+        let shown = level == "inherit" ? t.effective : level
+        return shown == "inherit" ? nil : ThinkingInfo.title(shown)
     }
 }

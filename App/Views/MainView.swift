@@ -11,48 +11,42 @@ struct MainView: View {
     var body: some View {
         @Bindable var workspace = workspace
         GeometryReader { geo in
-            let width = min(geo.size.width * 0.86, 380)
-            // 抽屉背景延伸到屏幕边缘，因此收起时要多移出一段左侧安全区。
-            let hidden = -(width + geo.safeAreaInsets.leading)
-            let offset = min(0, max(hidden, (drawerOpen ? 0 : hidden) + drag))
+            let width = min(geo.size.width * 0.88, 400)
+            // 聊天页整体右移露出下层侧边栏；横屏时还要让过左侧安全区。
+            let full = width + geo.safeAreaInsets.leading
+            let offset = max(0, min(full, (drawerOpen ? full : 0) + drag))
+            let shape = RoundedRectangle(cornerRadius: offset > 0 ? 48 : 0, style: .continuous)
             ZStack(alignment: .leading) {
-                NavigationStack {
-                    if let c = workspace.current {
-                        ChatScreen(conversation: c, openDrawer: { setDrawer(true) }).id(c.id)
-                    } else if let error = workspace.listError {
-                        ContentUnavailableView {
-                            Label("加载失败", systemImage: "exclamationmark.triangle")
-                        } description: { Text(error) } actions: {
-                            Button("重试") { Task { await workspace.load() } }.buttonStyle(.glassProminent)
-                        }
-                    } else {
-                        ProgressView("正在加载…")
-                    }
-                }
-                .accessibilityHidden(drawerOpen)
+                Color.canvas.ignoresSafeArea()
 
-                // 左缘滑动热区；抽屉打开后由遮罩接管手势。
+                SidebarView(close: { setDrawer(false) }, openSettings: { showSettings = true })
+                    .frame(width: width)
+                    .offset(x: (offset - full) * 0.25)
+                    .opacity(offset > 0 ? 1 : 0)
+                    .simultaneousGesture(dragGesture(width: width), isEnabled: drawerOpen)
+                    .accessibilityHidden(!drawerOpen)
+                    .accessibilityAction(.escape) { setDrawer(false) }
+                    .disabled(!drawerOpen)
+
+                chat
+                    .accessibilityHidden(drawerOpen)
+                    .overlay {
+                        Color.black.opacity(0.18 * offset / full).ignoresSafeArea()
+                            .allowsHitTesting(drawerOpen)
+                            .onTapGesture { setDrawer(false) }
+                            .gesture(dragGesture(width: width))
+                            .accessibilityHidden(true)
+                    }
+                    .mask { shape.ignoresSafeArea() }
+                    .overlay { shape.strokeBorder(Color.primary.opacity(offset > 0 ? 0.14 : 0), lineWidth: 1).ignoresSafeArea().allowsHitTesting(false) }
+                    .offset(x: offset)
+
+                // 左缘滑动热区；侧边栏打开后由遮罩接管手势。
                 if !drawerOpen {
                     Color.clear.frame(width: 18).contentShape(.rect)
                         .gesture(dragGesture(width: width))
                         .accessibilityHidden(true)
                 }
-
-                Color.black.opacity(0.35 * (1 - offset / hidden))
-                    .ignoresSafeArea()
-                    .allowsHitTesting(drawerOpen)
-                    .onTapGesture { setDrawer(false) }
-                    .gesture(dragGesture(width: width))
-                    .accessibilityHidden(true)
-
-                SidebarView(close: { setDrawer(false) }, openSettings: { showSettings = true })
-                    .frame(width: width)
-                    .background(Color(.systemBackground).ignoresSafeArea())
-                    .offset(x: offset)
-                    .simultaneousGesture(dragGesture(width: width), isEnabled: drawerOpen)
-                    .accessibilityHidden(!drawerOpen)
-                    .accessibilityAction(.escape) { setDrawer(false) }
-                    .disabled(!drawerOpen)
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
@@ -63,6 +57,22 @@ struct MainView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { workspace.sceneChanged(active: true) }
             if phase == .background { workspace.sceneChanged(active: false) }
+        }
+    }
+
+    private var chat: some View {
+        NavigationStack {
+            if let c = workspace.current {
+                ChatScreen(conversation: c, openDrawer: { setDrawer(true) }).id(c.id)
+            } else if let error = workspace.listError {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: {
+                    Button("重试") { Task { await workspace.load() } }.buttonStyle(.glassProminent)
+                }
+            } else {
+                ProgressView("正在加载…")
+            }
         }
     }
 
