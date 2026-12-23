@@ -17,6 +17,7 @@ struct RootView: View {
                     Text(reason)
                 } actions: {
                     Button("重试") { Task { await app.start() } }.buttonStyle(.glassProminent)
+                    Button("更换服务器") { app.changeServer() }.buttonStyle(.glass)
                 }
             case .loggedIn:
                 if let workspace = app.workspace {

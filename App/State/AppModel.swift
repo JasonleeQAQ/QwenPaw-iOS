@@ -33,6 +33,11 @@ final class AppModel {
         }
     }
 
+    /// 连不上时回到登录页改地址。旧 Token 留在钥匙串，恢复后重开 App 仍可用。
+    func changeServer() {
+        if isOffline { phase = .loggedOut }
+    }
+
     private var isOffline: Bool { if case .offline = phase { true } else { false } }
 
     func login(server address: String, username: String, password: String) async throws {
