@@ -1,0 +1,8 @@
+CONNECTION.md
+*.xcodeproj/
+DerivedData/
+build/
+.DS_Store
+xcuserdata/
+.env
+__pycache__/
