@@ -325,7 +325,16 @@ struct UsageView: View {
                         Chart(u.byDate) { row in
                             BarMark(x: .value("日期", String(row.id.suffix(5))), y: .value("token", row.total))
                         }
-                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+                        // 日期是分类轴，不会自动抽稀标签，这里每隔几天标一个。
+                        .chartXAxis {
+                            let step = max(1, (u.byDate.count + 4) / 5)
+                            AxisMarks { value in
+                                if value.index % step == 0 { AxisValueLabel(collisionResolution: .disabled) }
+                            }
+                        }
+                        .chartYAxis {
+                            AxisMarks { AxisGridLine(); AxisValueLabel(format: IntegerFormatStyle<Int>.number.notation(.compactName)) }
+                        }
                         .frame(height: 180).padding(.vertical, 8)
                     }
                 }

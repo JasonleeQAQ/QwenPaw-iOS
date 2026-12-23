@@ -109,6 +109,24 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(after, before + 1)
     }
 
+    /// 键盘打开时发送多行消息，列表要贴着底部，不能滚过头留下空白。
+    func testSendWithKeyboardStaysAtBottom() async throws {
+        launch()
+        send("很长的滚动测试")
+        XCTAssert(app.buttons["停止生成"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["发送"].waitForExistence(timeout: 60))
+        for round in 1...2 {
+            send("长任务，滚动测试第 \(round) 次。" + String(repeating: "这是一段会占好几行的文字，", count: 5))
+            let tool = app.buttons.matching(NSPredicate(format: "label == 'execute_shell_command，运行中' OR label == '工具 execute_shell_command，运行中'")).firstMatch
+            XCTAssert(tool.waitForExistence(timeout: 10))
+            try await Task.sleep(for: .seconds(2))
+            shot("scroll-\(round)")
+            let gap = composerField.frame.minY - tool.frame.maxY
+            XCTAssert(gap > 0 && gap < 120, "第 \(round) 次：工具卡片离输入框 \(gap)")
+            XCTAssert(app.buttons["发送"].waitForExistence(timeout: 30))
+        }
+    }
+
     func testSwitchingChatsKeepsStreamsApart() {
         launch()
         send("切换长任务")

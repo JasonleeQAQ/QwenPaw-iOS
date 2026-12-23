@@ -93,15 +93,17 @@ enum ChatItemBuilder {
                         (card.output, card.attachments) = output(raw)
                         cache.outputs[m.id] = (raw, card.output, card.attachments)
                     }
-                    let failed = ["error", "failed", "denied"].contains(data?["state"]?.string ?? "")
-                    if failed { card.state = .failed }
+                    let state = data?["state"]?.string ?? ""
+                    if ["error", "failed", "denied"].contains(state) { card.state = .failed }
+                    else if ["cancelled", "interrupted"].contains(state) { card.state = .stopped }
                     else if m.status == "completed" || !live { card.state = .done }
                 }
                 items[index].body = .tool(card)
                 continue
             }
 
-            let text = m.content.compactMap(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            var text = m.content.compactMap(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if m.role != "user" { text = stripHeadlines(text) }
             let files = m.content.compactMap(attachment)
             switch m.type {
             case "message", "result":
@@ -125,6 +127,19 @@ enum ChatItemBuilder {
             }
         }
         return items
+    }
+
+    /// 去掉智能体写给自己看的 `⟦ … ⟧` 摘要行，规则与官方网页端 headlineFilter.ts 一致。
+    static func stripHeadlines(_ text: String) -> String {
+        guard text.contains(where: { $0 == "⟦" || $0 == "〚" }) else { return text }
+        var s = text
+        for pattern in [#"(?m)^[ \t]*(?:<!--)?[ \t]*[⟦〚][ \t]*(.+?)[ \t]*[⟧〛][ \t]*(?:-->)?[ \t]*$"#,
+                        #"(?:<!--[ \t]*[⟦〚]|(?:^|\n)[ \t]*[⟦〚])[^\r\n]*\z"#] {
+            s = s.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        guard s != text else { return text }
+        return s.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func attachment(_ c: WireContent) -> Attachment? {

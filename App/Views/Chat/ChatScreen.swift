@@ -67,7 +67,8 @@ struct ChatScreen: View {
 
     private var transcript: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
+            // 不用 LazyVStack：它估算的总高度会偏大，贴底时滚过头留下空白。历史分页加载，条数有限。
+            VStack(alignment: .leading, spacing: 18) {
                 if conversation.hasMore {
                     Button { loadOlder() } label: {
                         if conversation.loadingOlder { ProgressView() } else { Text("加载更早的消息").font(.footnote) }

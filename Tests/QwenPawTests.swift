@@ -89,6 +89,16 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         #expect(ChatItemBuilder.build(r.messages, live: true).count == 1)
     }
 
+    /// 服务端历史里，被用户停止的工具状态是 cancelled，消息本身仍是 completed。
+    @Test(arguments: [("cancelled", ToolCard.State.stopped), ("interrupted", .stopped), ("denied", .failed), ("success", .done)])
+    func toolStateFromHistory(state: String, expected: ToolCard.State) throws {
+        let r = reduce([
+            #"{"object":"message","id":"o1","type":"plugin_call_output","role":"tool","status":"completed","content":[{"type":"data","data":{"call_id":"k","name":"sh","output":"","state":"\#(state)"}}]}"#,
+        ])
+        guard case .tool(let card) = try #require(ChatItemBuilder.build(r.messages, live: false).first).body else { Issue.record("不是工具卡片"); return }
+        #expect(card.state == expected)
+    }
+
     @Test func usageEvent() {
         let r = reduce([#"{"type":"turn_usage","context_usage":{"estimated_tokens":50,"max_input_length":200}}"#])
         #expect(r.usage?.ratio == 0.25)
@@ -102,6 +112,15 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         // 流在事件中途结束时，未换行的残行不算完整事件。
         #expect(p.finish() == nil)
         #expect(out == ["{\"a\":\"x\u{2028}y\u{85}z\"}", "2"])
+    }
+
+    @Test func internalHeadlinesAreHidden() {
+        let f = ChatItemBuilder.stripHeadlines
+        #expect(f("答案\n\n⟦ 内部摘要 | 已完成 ⟧") == "答案")
+        #expect(f("答案\n<!-- ⟦ 摘要 ⟧ -->\n后文") == "答案\n\n后文")
+        #expect(f("答案\n⟦ 还没写") == "答案")
+        #expect(f("⟦ 只有摘要 ⟧").isEmpty)
+        #expect(f("行内 ⟦x⟧ 保留  ") == "行内 ⟦x⟧ 保留  ")
     }
 
     @Test func hugeOutputIsClipped() {
