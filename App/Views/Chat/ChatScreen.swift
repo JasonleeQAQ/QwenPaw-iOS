@@ -77,6 +77,8 @@ struct ChatScreen: View {
                 }
                 ForEach(conversation.historyItems) { ChatItemView(item: $0).equatable().id($0.id) }
                 ForEach(conversation.liveItems) { ChatItemView(item: $0).equatable().id($0.id) }
+                // 放在可滚动内容里：大字号、横屏或键盘弹出时也不会盖住导航栏和输入框。
+                ForEach(workspace.approvals(for: conversation)) { ApprovalCard(approval: $0) }
                 status
             }
             .scrollTargetLayout()
@@ -155,14 +157,14 @@ struct ChatScreen: View {
                 Button {
                     following = true
                     withAnimation(reduceMotion ? nil : .snappy) { position.scrollTo(edge: .bottom) }
-                } label: { Image(systemName: "arrow.down").frame(width: 28, height: 28) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                    .accessibilityLabel("回到底部")
+                } label: {
+                    if approvalIDs.isEmpty { Image(systemName: "arrow.down").frame(width: 28, height: 28) }
+                    else { Label("待审批", systemImage: "hand.raised.fill").foregroundStyle(.orange) }
+                }
+                    .buttonStyle(.glass).buttonBorderShape(approvalIDs.isEmpty ? .circle : .capsule)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .accessibilityLabel(approvalIDs.isEmpty ? "回到底部" : "有工具等待审批，回到底部")
                     .transition(.opacity)
-            }
-            let approvals = workspace.approvals(for: conversation)
-            if let first = approvals.first {
-                ApprovalCard(approval: first, remaining: approvals.count - 1)
             }
             Composer(conversation: conversation) { following = true; position.scrollTo(edge: .bottom) }
         }

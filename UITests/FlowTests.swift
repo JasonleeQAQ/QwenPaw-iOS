@@ -1,0 +1,263 @@
+import XCTest
+
+/// 针对 Tools/mock_server.py（127.0.0.1:8099，--cut 5）的端到端流程。测试账号只对模拟服务器有效。
+@MainActor
+final class FlowTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    private func launch(_ extra: [String] = []) {
+        app.launchArguments = ["-server", "http://127.0.0.1:8099"] + extra
+        app.launch()
+        let user = app.textFields["必填"]
+        let composer = app.textFields["composer.text"].firstMatch
+        let deadline = Date.now.addingTimeInterval(15)
+        while Date.now < deadline, !user.exists, !composer.exists { usleep(200_000) }
+        if user.exists {
+            user.tap(); user.typeText("tester")
+            app.secureTextFields.firstMatch.tap()
+            app.secureTextFields.firstMatch.typeText("tester-pass")
+            app.buttons["登录"].tap()
+        }
+        XCTAssert(composerField.waitForExistence(timeout: 15))
+    }
+
+    private var composerField: XCUIElement { app.descendants(matching: .any)["composer.text"].firstMatch }
+
+    private func send(_ text: String) {
+        composerField.tap()
+        composerField.typeText(text)
+        app.buttons["发送"].tap()
+    }
+
+    private func see(_ text: String, _ timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        let q = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        XCTAssert(q.waitForExistence(timeout: timeout), "没有出现：\(text)", file: file, line: line)
+    }
+
+    private func count(_ text: String) -> Int {
+        // 收起的抽屉停在屏幕左侧之外，不计入。
+        app.staticTexts.matching(NSPredicate(format: "label == %@", text)).allElementsBoundByIndex.filter { $0.frame.minX >= 0 }.count
+    }
+
+    private func shot(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SHOT_DIR"] else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appending(path: name + ".png"))
+    }
+
+    private func stats() async throws -> [String: Any] {
+        let (d, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:8099/mock/stats")!)
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: d) as? [String: Any])
+    }
+
+    func testApproveOnceLeavesNoRule() async throws {
+        launch()
+        let before = try await stats()["rules"] as? [String]
+        send("测试审批")
+        XCTAssert(app.buttons["仅本次批准"].waitForExistence(timeout: 15))
+        shot("approval")
+        app.buttons["仅本次批准"].tap()
+        see("审批流程结束")
+        XCTAssertFalse(app.buttons["仅本次批准"].exists)
+        see("execute_shell_command，完成")
+        let after = try await stats()["rules"] as? [String]
+        XCTAssertEqual(before, after)
+    }
+
+    func testDeny() {
+        launch()
+        send("测试审批")
+        XCTAssert(app.buttons["拒绝"].waitForExistence(timeout: 15))
+        app.buttons["拒绝"].tap()
+        see("审批流程结束")
+        see("execute_shell_command，失败")
+    }
+
+    func testStopReachesIdle() async throws {
+        launch()
+        send("很长的停止测试")
+        see("第 3 段")
+        app.buttons["停止生成"].tap()
+        see("已停止")
+        XCTAssert(app.buttons["发送"].waitForExistence(timeout: 5))
+        let chats = try await stats()["chats"] as? [String] ?? []
+        XCTAssert(chats.filter { $0.contains("很长的停止") }.allSatisfy { $0.hasSuffix(":idle") })
+    }
+
+    func testFailureIsShown() {
+        launch()
+        send("失败示例")
+        see("模型额度不足")
+    }
+
+    func testBackgroundDuringTask() async throws {
+        launch()
+        let before = try await stats()["user_turns"] as? Int ?? 0
+        send("后台长任务")
+        see("开始执行长任务")
+        XCUIDevice.shared.press(.home)
+        try await Task.sleep(for: .seconds(16))
+        app.activate()
+        see("长任务已完成")
+        XCTAssertEqual(count("后台长任务"), 1)
+        XCTAssertEqual(count("开始执行长任务。"), 1)
+        let after = try await stats()["user_turns"] as? Int ?? 0
+        XCTAssertEqual(after, before + 1)
+    }
+
+    func testSwitchingChatsKeepsStreamsApart() {
+        launch()
+        send("切换长任务")
+        see("开始执行长任务")
+        app.navigationBars.buttons["新会话"].tap()
+        XCTAssertEqual(count("切换长任务"), 0)
+        send("图片")
+        see("这是图片")
+        XCTAssertEqual(count("开始执行长任务。"), 0)
+        see("点按查看大图")
+        shot("image")
+        openDrawer()
+        shot("drawer")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '标题：切换长任务' OR label BEGINSWITH '切换长任务'")).firstMatch.tap()
+        see("长任务已完成", 20)
+        XCTAssertEqual(count("切换长任务"), 1)
+        XCTAssertEqual(count("开始执行长任务。"), 1)
+    }
+
+    private func openDrawer() {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '会话列表'")).firstMatch.tap()
+        XCTAssert(app.buttons["设置"].waitForExistence(timeout: 5))
+    }
+
+    func testHistoryPagingAndReadOnlyChannel() {
+        launch()
+        openDrawer()
+        app.buttons["示例：历史分页"].tap()
+        see("历史回答 12")
+        for _ in 0..<12 where !app.buttons["加载更早的消息"].isHittable { app.swipeDown(velocity: .fast) }
+        shot("scrolled-up")
+        app.buttons["加载更早的消息"].tap()
+        see("历史问题 7")
+        openDrawer()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '来自钉钉'")).firstMatch.tap()
+        see("只能查看")
+    }
+
+    func testRenameAndDelete() {
+        launch()
+        send("失败改名")
+        see("模型额度不足")
+        openDrawer()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS '失败改名'")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        app.buttons["重命名"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.typeText("改")
+        app.alerts.buttons["保存"].tap()
+        let renamed = app.buttons.matching(NSPredicate(format: "label CONTAINS '改名改' OR label BEGINSWITH '改'")).firstMatch
+        XCTAssert(renamed.waitForExistence(timeout: 5))
+        renamed.press(forDuration: 1)
+        app.buttons["删除"].tap()
+        shot("delete-confirm")
+        app.buttons["删除会话"].tap()
+        XCTAssert(renamed.waitForNonExistence(timeout: 5))
+    }
+
+    func testRunningConfigOnlyChangesTarget() async throws {
+        let beforeStats = try await stats()
+        var before = try XCTUnwrap(beforeStats["config"] as? [String: Any])
+        launch()
+        openDrawer()
+        app.buttons["设置"].tap()
+        see("2.3.1-mock")
+        shot("settings")
+        app.buttons["运行参数"].tap()
+        let field = app.textFields["config.max_iters"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        let new = (before["max_iters"] as? Int ?? 100) == 42 ? "43" : "42"
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + new)
+        app.buttons["保存"].tap()
+        see("核对无变化")
+        shot("running-config")
+        let afterStats = try await stats()
+        var after = try XCTUnwrap(afterStats["config"] as? [String: Any])
+        XCTAssertEqual(after["max_iters"] as? Int, Int(new))
+        before["max_iters"] = nil; after["max_iters"] = nil
+        XCTAssertEqual(before as NSDictionary, after as NSDictionary)
+    }
+
+    func testModelSheetAndToggleRollback() {
+        launch()
+        app.buttons["切换智能体与模型"].tap()
+        see("思考强度")
+        shot("model-sheet")
+        app.buttons["完成"].tap()
+        openDrawer()
+        app.buttons["设置"].tap()
+        app.buttons["工具"].tap()
+        let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS 'browser'")).firstMatch
+        XCTAssert(toggle.waitForExistence(timeout: 5))
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        see("操作失败")
+        app.alerts.buttons["好"].tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["MCP"].tap()
+        see("Demo MCP")
+        XCTAssertFalse(app.debugDescription.contains("MOCK-SECRET"))
+    }
+
+    // MARK: 适配
+
+    private func openSample() {
+        openDrawer()
+        app.buttons["昨天的会话"].tap()
+        see("示例回复")
+    }
+
+    func testLayoutPortraitLandscapeKeyboard() async throws {
+        launch()
+        openSample()
+        try await Task.sleep(for: .seconds(1))
+        shot("portrait")
+        app.swipeDown()
+        shot("portrait-up")
+        composerField.tap()
+        try await Task.sleep(for: .seconds(1))
+        shot("keyboard")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try await Task.sleep(for: .seconds(2))
+        shot("landscape-keyboard")
+        app.swipeDown()
+        try await Task.sleep(for: .seconds(1))
+        shot("landscape")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testLargestTextAndDark() async throws {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        openDrawer()
+        shot("a11y-drawer")
+        for _ in 0..<12 where !app.buttons["昨天的会话"].isHittable { app.swipeUp() }
+        app.buttons["昨天的会话"].tap()
+        see("示例回复")
+        try await Task.sleep(for: .seconds(1))
+        shot("a11y-chat")
+        XCTAssert(composerField.isHittable)
+        send("测试审批")
+        XCTAssert(app.buttons["仅本次批准"].waitForExistence(timeout: 15))
+        try await Task.sleep(for: .seconds(1.5))
+        shot("a11y-approval")
+        XCTAssert(composerField.isHittable)
+        XCTAssertGreaterThan(app.buttons["仅本次批准"].frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        for _ in 0..<4 where !app.buttons["拒绝"].isHittable { app.swipeDown(velocity: .slow) }
+        app.buttons["拒绝"].tap()
+    }
+}

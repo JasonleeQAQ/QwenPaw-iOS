@@ -3,7 +3,6 @@ import SwiftUI
 struct ApprovalCard: View {
     @Environment(Workspace.self) private var workspace
     let approval: PendingApproval
-    var remaining = 0
     @State private var busy = false
     @State private var showParams = false
 
@@ -35,7 +34,6 @@ struct ApprovalCard: View {
                 VStack(alignment: .leading) { buttons }
             }
             .disabled(busy)
-            if remaining > 0 { Text("还有 \(remaining) 项等待审批").font(.caption).foregroundStyle(.secondary) }
         }
         .padding(14)
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))

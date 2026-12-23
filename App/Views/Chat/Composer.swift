@@ -28,6 +28,7 @@ struct Composer: View {
                         Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 46, height: 46).contentShape(.circle)
                     }
                     .buttonStyle(.plain)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel("添加附件")
 
@@ -60,7 +61,7 @@ struct Composer: View {
 
     @ViewBuilder private var action: some View {
         if conversation.isBusy {
-            Button { Task { await conversation.stop() } } label: { icon("stop.fill", .primary) }
+            Button { Task { await conversation.stop() } } label: { icon("stop.fill", Color(.label)) }
                 .disabled(conversation.phase == .stopping || conversation.chat == nil)
                 .accessibilityLabel("停止生成")
         } else {

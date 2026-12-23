@@ -142,6 +142,7 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .listRowBackground(selected ? Color.accentColor.opacity(0.12) : Color.clear)
         .listRowSeparator(.hidden)
+        .listRowInsets(.init(top: 6, leading: 16, bottom: 6, trailing: 20))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("重命名", systemImage: "pencil") { newName = chat.name; renaming = chat }
@@ -171,6 +172,9 @@ struct SidebarView: View {
             Button { workspace.newChat(); close() } label: { Label("新会话", systemImage: "square.and.pencil").padding(.vertical, 4) }
                 .buttonStyle(.glassProminent)
         }
+        .lineLimit(1)
+        // 底部浮动按钮过大会遮住列表；完整文字仍由辅助功能标签提供。
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 }

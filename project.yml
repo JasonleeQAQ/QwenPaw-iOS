@@ -48,7 +48,24 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: local.jason.qwenpaw.tests
+  QwenPawUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: QwenPaw
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: local.jason.qwenpaw.uitests
 schemes:
+  QwenPawUITests:
+    build:
+      targets:
+        QwenPaw: all
+        QwenPawUITests: [test]
+    test:
+      targets: [QwenPawUITests]
   QwenPaw:
     build:
       targets:

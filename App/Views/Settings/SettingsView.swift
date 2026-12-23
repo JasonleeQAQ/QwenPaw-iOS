@@ -115,7 +115,7 @@ struct RunningConfigView: View {
             Form {
                 Section("可修改") {
                     LabeledContent("最大迭代次数") {
-                        TextField("100", value: $iters, format: .number.grouping(.never)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        TextField("100", value: $iters, format: .number.grouping(.never)).keyboardType(.numberPad).accessibilityIdentifier("config.max_iters").multilineTextAlignment(.trailing)
                     }
                     LabeledContent("命令超时（秒）") {
                         TextField("60", value: $timeout, format: .number.grouping(.never)).keyboardType(.decimalPad).multilineTextAlignment(.trailing)

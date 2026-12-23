@@ -34,7 +34,7 @@ struct LoginView: View {
                     Divider().padding(.leading, 16)
                     row("用户名") {
                         TextField("必填", text: $username)
-                            .textContentType(.username)
+                            .textContentType(.username).keyboardType(.asciiCapable)
                             .focused($focus, equals: .username)
                             .submitLabel(.next).onSubmit { focus = .password }
                     }

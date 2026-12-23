@@ -104,7 +104,7 @@ struct ToolCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 10) {
-                    icon.frame(width: 20)
+                    icon.frame(minWidth: 20)
                     Text(card.name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     Text(stateText).font(.caption).foregroundStyle(.secondary)

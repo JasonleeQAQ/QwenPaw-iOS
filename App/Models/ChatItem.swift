@@ -70,6 +70,8 @@ enum ChatItemBuilder {
 
         for m in messages {
             if m.isToolCall || m.isToolOutput {
+                // 刚建立、还没有内容的工具消息无法归位，等带 call_id 的内容到达再显示。
+                if m.content.isEmpty { continue }
                 let data = m.content.last(where: { $0.data != nil })?.data
                 let callID = m.callID ?? m.id
                 let index: Int

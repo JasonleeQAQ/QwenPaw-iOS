@@ -81,6 +81,14 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         #expect(card.state == .running)
     }
 
+    @Test func emptyToolOutputDoesNotCreateExtraCard() {
+        let r = reduce([
+            #"{"object":"message","id":"c1","type":"plugin_call","status":"completed","content":[{"type":"data","data":{"call_id":"k","name":"sh","arguments":"{}"}}]}"#,
+            #"{"object":"message","id":"o1","type":"plugin_call_output","role":"tool","status":"in_progress","content":[]}"#,
+        ])
+        #expect(ChatItemBuilder.build(r.messages, live: true).count == 1)
+    }
+
     @Test func usageEvent() {
         let r = reduce([#"{"type":"turn_usage","context_usage":{"estimated_tokens":50,"max_input_length":200}}"#])
         #expect(r.usage?.ratio == 0.25)

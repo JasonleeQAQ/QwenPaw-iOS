@@ -103,7 +103,7 @@ private struct TableView: View {
             Text(i < row.count ? row[i] : AttributedString())
                 .font(.subheadline.weight(bold ? .semibold : .regular))
                 .textSelection(.enabled)
-                .frame(maxWidth: 260, alignment: .leading)
+                .frame(maxWidth: 260, alignment: Alignment(horizontal: alignment(i), vertical: .top))
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .gridColumnAlignment(alignment(i))
         }
