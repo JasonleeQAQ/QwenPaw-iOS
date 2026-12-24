@@ -288,6 +288,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/mock/stats":
             return self.reply({**STATS, "rules": RULES, "config": CONFIG, "cron": CRON, "chats": [c["name"] + ":" + c["status"] for c in CHATS.values()]})
         if p == "/mock/reset":
+            STATS["asr"] = "disabled"
             with LOCK:
                 for r in RUNS.values():
                     r.stopped.set()
@@ -300,6 +301,9 @@ class H(BaseHTTPRequestHandler):
             return self.reply({})
         if p == "/mock/expire":
             globals()["TOKEN"] = "mock-" + uuid.uuid4().hex
+            return self.reply({})
+        if p == "/mock/asr":
+            STATS["asr"] = q["mode"]
             return self.reply({})
         if p == "/api/version":
             return self.reply({"version": "2.3.1-mock"})
@@ -320,6 +324,12 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"valid": True, "username": "tester"})
         if p == "/api/auth/revoke-token":
             return self.reply({"ok": True})
+        if p == "/api/workspace/transcription-provider-type":
+            return self.reply({"transcription_provider_type": "disabled" if STATS.get("asr", "disabled") == "disabled" else "whisper_api"})
+        if p == "/api/workspace/transcribe":
+            if STATS["asr"] == "broken":
+                return self.err(500, "Transcription failed. Check provider configuration.")
+            return self.reply({"text": "服务器转写的文字。"}) if b"RIFF" in raw and b'filename="voice.wav"' in raw else self.err(400, "bad file")
         if p == "/api/agents":
             base = {"workspace_dir": "/data", "enabled": True, "pinned": False, "startup_status": "running", "available_in_chat": True, "active_model": None}
             return self.reply({"agents": [{**base, "id": "default", "name": "默认助手", "description": "通用助手"}, {**base, "id": "coder", "name": "代码助手", "description": "写代码", "active_model": {"provider_id": "mock", "model": "mock-mini"}}, {**base, "id": "off", "name": "已停用", "description": "", "enabled": False}]})

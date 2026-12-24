@@ -72,11 +72,12 @@ final class VoiceInput {
     @ObservationIgnored private let capture = AudioCapture()
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var api: APIClient?
     @ObservationIgnored private var deliver: (String) -> Void = { _ in }
     @ObservationIgnored private var file = URL.temporaryDirectory
 
     /// 返回 nil 表示已开始（或被取消），否则是失败原因。
-    func start(deliver: @escaping (String) -> Void) async -> String? {
+    func start(api: APIClient, deliver: @escaping (String) -> Void) async -> String? {
         guard phase == .idle else { return nil }
         phase = .starting
         let file = URL.temporaryDirectory.appending(path: "voice-\(UUID().uuidString).wav")
@@ -96,6 +97,7 @@ final class VoiceInput {
         // 启动期间用户点了取消。
         guard phase == .starting, self.file == file else { await capture.stop(file); Self.remove(file); return nil }
         self.deliver = deliver
+        self.api = api
         phase = .recording
         ticker = Task { [weak self] in
             while !Task.isCancelled {
@@ -124,9 +126,11 @@ final class VoiceInput {
             if stopping { await capture.stop(file) } // 停止后文件才写完整。
             guard !Task.isCancelled else { return }
             do {
-                guard let key = Transcriber.key else { throw APIError.message("还没有填写硅基流动的 API Key") }
                 let data = try await Task.detached { try Data(contentsOf: file) }.value
-                let text = try await Transcriber.transcribe(data, model: model, key: key)
+                let text: String
+                if let key = Transcriber.key { text = try await Transcriber.transcribe(data, model: model, key: key) }
+                else if let api { text = try await api.transcribe(data) }
+                else { return }
                 guard !Task.isCancelled else { return }
                 deliver(text)
                 reset()

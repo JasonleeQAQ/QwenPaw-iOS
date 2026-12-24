@@ -376,18 +376,49 @@ final class FlowTests: XCTestCase {
         return composerField.value as? String ?? ""
     }
 
-    /// 没填 Key 时先引导填写；Key 错误时能重试；转写结果接在已有文字后面。
-    func testVoiceInput() async throws {
-        launch(["-asrBase", server, "-voiceSample", "YES"])
+    private func clearVoiceKey(shot name: String? = nil) {
         openDrawer()
         app.buttons["设置"].tap()
         app.collectionViews.buttons["语音输入"].tap()
-        XCTAssert(app.staticTexts["SenseVoiceSmall"].waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["服务器转写"].waitForExistence(timeout: 5))
         if app.buttons["清除 API Key"].exists { app.buttons["清除 API Key"].tap() }
-        shot("voice-settings")
+        if let name { shot(name) }
         app.navigationBars["语音输入"].buttons.firstMatch.tap()
         app.navigationBars["设置"].buttons["完成"].tap()
         app.swipeLeft()
+    }
+
+    private func recordVoice() async throws {
+        app.buttons["composer.mic"].tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 1)
+        if !app.buttons["完成录音"].waitForExistence(timeout: 3), allow.exists { allow.tap() }
+        XCTAssert(app.buttons["完成录音"].waitForExistence(timeout: 5))
+        try await Task.sleep(for: .seconds(1))
+        shot("voice-recording")
+        app.buttons["完成录音"].tap()
+    }
+
+    /// 服务器开启转写时不需要密钥；服务器出错后能用同一段录音重试。
+    func testVoiceThroughServer() async throws {
+        func mode(_ m: String) async throws { _ = try await URLSession.shared.data(from: URL(string: server + "/mock/asr?mode=" + m)!) }
+        try await mode("broken")
+        launch(["-voiceSample", "YES"])
+        clearVoiceKey(shot: "voice-server-settings")
+        try await recordVoice()
+        see("没有识别到说话内容，或服务器的转写服务出错")
+        try await mode("on")
+        app.buttons["重试"].tap()
+        let done = NSPredicate(format: "value ENDSWITH '服务器转写的文字。'")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: composerField)], timeout: 10), .completed)
+        shot("voice-server-done")
+        app.buttons["发送"].tap()
+        see("服务器转写的文字。")
+    }
+
+    /// 没填 Key 时先引导填写；Key 错误时能重试；转写结果接在已有文字后面。
+    func testVoiceInput() async throws {
+        launch(["-asrBase", server, "-voiceSample", "YES"])
+        clearVoiceKey(shot: "voice-settings")
 
         func saveKey(_ key: String) {
             let field = app.secureTextFields["voice.key"]
@@ -396,15 +427,7 @@ final class FlowTests: XCTestCase {
             app.buttons["保存"].tap()
             XCTAssert(field.waitForNonExistence(timeout: 5))
         }
-        func record() async throws {
-            app.buttons["composer.mic"].tap()
-            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 1)
-            if !app.buttons["完成录音"].waitForExistence(timeout: 3), allow.exists { allow.tap() }
-            XCTAssert(app.buttons["完成录音"].waitForExistence(timeout: 5))
-            try await Task.sleep(for: .seconds(2))
-            shot("voice-recording")
-            app.buttons["完成录音"].tap()
-        }
+        func record() async throws { try await recordVoice() }
         composerField.tap()
         composerField.typeText("Hi.")
         let before = try XCTUnwrap(composerField.value as? String) // 草稿可能是上次留下的

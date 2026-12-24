@@ -105,6 +105,25 @@ extension APIClient {
         return url
     }
 
+    /// 服务器是否开启了语音转写。旧版本没有这个接口，按未开启处理。
+    func transcriptionEnabled() async throws -> Bool {
+        do {
+            let type = try await send("GET", "/api/workspace/transcription-provider-type", timeout: 10)["transcription_provider_type"]?.string
+            return type != nil && type != "disabled"
+        } catch APIError.notFound { return false }
+    }
+
+    /// 由服务器调用它配置的转写服务，密钥不经过手机。
+    func transcribe(_ wav: Data) async throws -> String {
+        let (type, body) = Transcriber.form(wav)
+        var r = try makeRequest("POST", "/api/workspace/transcribe", timeout: 90)
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.httpBody = body
+        do { return try Transcriber.text(from: try await perform(r)) } catch APIError.http(let code, _) where code == 400 || code == 500 {
+            throw APIError.message(code == 400 ? "服务器没有开启语音转写" : "没有识别到说话内容，或服务器的转写服务出错")
+        }
+    }
+
     func file(_ previewPath: String) async throws -> Data {
         try await perform(try makeRequest("GET", previewPath, timeout: 120))
     }

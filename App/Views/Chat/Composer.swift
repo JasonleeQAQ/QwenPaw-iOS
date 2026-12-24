@@ -16,6 +16,7 @@ struct Composer: View {
     @State private var showCamera = false
     @State private var showVoiceSetup = false
     @State private var voice = VoiceInput()
+    @State private var serverTranscribes = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var expanded: Bool { focused || showModels || voice.isActive || !conversation.draft.isEmpty || !conversation.uploads.isEmpty }
@@ -113,10 +114,17 @@ struct Composer: View {
 
     private var micButton: some View {
         Button {
-            guard Transcriber.key != nil else { showVoiceSetup = true; return }
             Task {
+                let api = workspace.api
+                if Transcriber.key == nil, !serverTranscribes {
+                    do { serverTranscribes = try await api.transcriptionEnabled() } catch {
+                        if !error.isCancellation { conversation.alert = error.userMessage }
+                        return
+                    }
+                    guard serverTranscribes else { showVoiceSetup = true; return }
+                }
                 let target = conversation
-                if let why = await voice.start(deliver: { target.draft = Transcriber.append($0, to: target.draft) }) { conversation.alert = why }
+                if let why = await voice.start(api: api, deliver: { target.draft = Transcriber.append($0, to: target.draft) }) { conversation.alert = why }
             }
         } label: {
             Image(systemName: "mic").font(.system(size: 18, weight: .medium)).frame(width: 38, height: 38).contentShape(.circle)

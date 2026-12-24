@@ -1,6 +1,6 @@
 import Foundation
 
-/// 直接调用硅基流动的语音转文字，不经过 QwenPaw 服务器。
+/// 语音转文字。默认由 QwenPaw 服务器转写；在本机填了硅基流动的 Key 时直接调用硅基流动。
 enum Transcriber {
     struct Model: Identifiable, Hashable { let id: String; let note: String }
     static let models = [
@@ -29,16 +29,23 @@ enum Transcriber {
         return URLSession(configuration: c, delegate: RedirectGuard(), delegateQueue: nil)
     }()
 
-    static func transcribe(_ wav: Data, model: String, key: String) async throws -> String {
+    /// 返回 Content-Type 和请求体。
+    static func form(_ wav: Data, model: String? = nil) -> (type: String, body: Data) {
         let boundary = "qwenpaw-" + UUID().uuidString
-        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n\(model)\r\n".utf8)
+        var body = Data()
+        if let model { body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n\(model)\r\n".utf8)) }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
         body.append(wav)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return ("multipart/form-data; boundary=\(boundary)", body)
+    }
+
+    static func transcribe(_ wav: Data, model: String, key: String) async throws -> String {
+        let (type, body) = form(wav, model: model)
         var r = URLRequest(url: endpoint, timeoutInterval: 90)
         r.httpMethod = "POST"
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
         r.httpBody = body
         do {
             let (data, response) = try await session.data(for: r)
@@ -57,7 +64,11 @@ enum Transcriber {
             }
             throw APIError.message(why)
         }
-        guard let raw = json?["text"]?.string else { throw APIError.badResponse }
+        return try text(from: data)
+    }
+
+    static func text(from data: Data) throws -> String {
+        guard let raw = (try? JSONValue.parse(data))?["text"]?.string else { throw APIError.badResponse }
         let text = clean(raw)
         if text.isEmpty { throw APIError.message("没有识别到说话内容") }
         return text
