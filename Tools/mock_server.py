@@ -89,6 +89,7 @@ for i in range(1, 13):
     hist += [msg("user", text(f"历史问题 {i}"), turn=t), msg("assistant", text(f"历史回答 {i}。\n\n" + "这是一段较长的历史内容，用来撑开滚动区域。" * 6), turn=t)]
 add_chat("示例：历史分页", 0, True, messages=hist)
 add_chat("昨天的会话", 1, messages=[msg("user", text("你好")), msg("assistant", text(MD))])
+add_chat("选择文字示例", 2, messages=[msg("user", text("怎么做")), msg("assistant", text("## 要注意两点\n\n1. **光接搜索不够：** 搜到之后还要有行情，两个要一起做。\n2. **搜得到不等于打得开：** 有些品种没有权限，要直接提示，不能只留一张空图。\n\n## 我建议这样做\n\n- 搜索时，**先显示自己的结果，再补上外部的**，后者标明来源。\n- 已经好用的照旧，只有点了外部结果才从外部取行情。\n   - 嵌套说明一行\n- 加一个总开关，出问题时关掉。\n\n这样**基本不用再手动添加**，被封也不影响原有行情。\n\n```sh\necho code\n```\n\n结尾一句。"))])
 add_chat("来自钉钉", 3, channel="dingtalk", messages=[msg("user", text("你好")), msg("assistant", text("你好！"))])
 add_chat("上个月的会话", 20)
 add_chat("工作分组的会话", 2, group="work")

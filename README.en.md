@@ -21,6 +21,7 @@ Screenshots were taken against the local mock server and show sample data only.
 ## Features
 
 - **Chat:** streaming replies with Markdown, code blocks, tables and reasoning. After a dropped connection or a trip to the background, the app reattaches to the running task without sending your message again.
+- **Text selection:** select freely across headings, lists and paragraphs. The Select Text page also spans code blocks and tables.
 - **Tool approval:** approve or deny in the chat. Approvals apply once by default.
 - **Attachments:** pick from Photos or Files, or paste images, videos and files straight into the message box.
 - **Models:** switch model and thinking effort next to the message box. Models are split into online and local, with collapsible providers.

@@ -41,9 +41,9 @@ struct MainView: View {
                     .overlay { shape.strokeBorder(Color.primary.opacity(offset > 0 ? 0.14 : 0), lineWidth: 1).ignoresSafeArea().allowsHitTesting(false) }
                     .offset(x: offset)
 
-                // 左缘滑动热区；侧边栏打开后由遮罩接管手势。
+                // 左缘滑动热区；侧边栏打开后由遮罩接管手势。不能盖到正文（16 点起），否则行首的选择光标拖不动。
                 if !drawerOpen {
-                    Color.clear.frame(width: 18).contentShape(.rect)
+                    Color.clear.frame(width: 12).contentShape(.rect)
                         .gesture(pan(full))
                         .accessibilityHidden(true)
                 }

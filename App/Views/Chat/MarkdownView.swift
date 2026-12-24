@@ -4,7 +4,12 @@ struct MarkdownView: View {
     let blocks: [MDBlock]
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { MarkdownBlockView(block: $0.element) }
+            ForEach(Array(MarkdownText.segments(blocks).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .text(let run): SelectableText(blocks: run)
+                case .block(let block): MarkdownBlockView(block: block)
+                }
+            }
         }
     }
 }
@@ -14,15 +19,12 @@ private struct MarkdownBlockView: View {
 
     var body: some View {
         switch block {
-        case .paragraph(let t):
-            Text(t).lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        case .heading(let level, let t):
-            Text(t).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                .textSelection(.enabled).padding(.top, 4).accessibilityAddTraits(.isHeader)
+        case .paragraph, .heading:
+            SelectableText(blocks: [block])
         case .code(let language, let text):
             CodeBlockView(language: language, text: text)
         case .quote(let blocks):
-            AnyView(MarkdownView(blocks: blocks)).foregroundStyle(.secondary)
+            AnyView(MarkdownView(blocks: blocks)).foregroundStyle(.secondary).environment(\.markdownSecondary, true)
                 .padding(.leading, 14)
                 .overlay(alignment: .leading) { Capsule().fill(Color.accentColor.opacity(0.4)).frame(width: 3) }
         case .list(let start, let items):

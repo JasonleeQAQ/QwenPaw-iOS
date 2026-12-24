@@ -220,6 +220,16 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         #expect(t.runs.compactMap(\.link).map(\.absoluteString) == ["https://a.com"])
     }
 
+    /// 相邻文字合成一段才能连续选择；复制时列表标记和换行要还原。
+    @Test func adjacentTextMergesAndCopiesCleanly() {
+        let blocks = MarkdownParser.parse("# 标题\n\n一\n二\n\n1. 甲\n2. 乙\n   - 丙\n\n```\ncode\n```\n\n尾")
+        let segments = MarkdownText.segments(blocks)
+        #expect(segments.count == 3)
+        guard case .text(let run) = segments[0] else { Issue.record("没有合并"); return }
+        #expect(MarkdownText.plain(MarkdownText.build(run, size: .large)) == "标题\n一\n二\n1. 甲\n2. 乙\n  • 丙")
+        #expect(MarkdownText.plain(MarkdownText.build(blocks, size: .large)).hasSuffix("丙\ncode\n尾"))
+    }
+
     @Test func unfinishedFenceWhileStreaming() {
         if case .code(_, let t) = MarkdownParser.parse("```py\nprint(1)").first { #expect(t == "print(1)") } else { Issue.record("未识别") }
     }

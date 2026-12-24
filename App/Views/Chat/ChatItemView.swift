@@ -32,7 +32,12 @@ struct ChatItemView: View, @MainActor Equatable {
         case .assistant(let source, let blocks):
             VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(blocks: blocks)
-                if showsCopy { CopyIconButton(text: source) }
+                if showsCopy {
+                    HStack(spacing: 4) {
+                        CopyIconButton(text: source)
+                        SelectTextButton(blocks: blocks)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .attachments(let files):
@@ -62,11 +67,26 @@ struct CopyIconButton: View {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.footnote).foregroundStyle(.secondary)
-                .frame(width: 44, height: 32, alignment: .leading).contentShape(.rect)
+                .frame(minWidth: 44, minHeight: 32, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(copied ? "已复制" : label)
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
+    }
+}
+
+private struct SelectTextButton: View {
+    let blocks: [MDBlock]
+    @State private var shown = false
+    var body: some View {
+        Button { shown = true } label: {
+            Image(systemName: "text.cursor")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(minWidth: 44, minHeight: 32, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择文字")
+        .sheet(isPresented: $shown) { SelectTextSheet(blocks: blocks) }
     }
 }
 

@@ -38,13 +38,16 @@ final class FlowTests: XCTestCase {
     }
 
     private func see(_ text: String, _ timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
-        let q = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        let q = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
         XCTAssert(q.waitForExistence(timeout: timeout), "没有出现：\(text)", file: file, line: line)
     }
 
     private func count(_ text: String) -> Int {
         // 收起的抽屉停在屏幕左侧之外，不计入。
-        app.staticTexts.matching(NSPredicate(format: "label == %@", text)).allElementsBoundByIndex.filter { $0.frame.minX >= 0 }.count
+        // 正文的文本视图把全文放在 value，每段另有一个带 label 的子元素，按 label 数就不会重复。
+        [app.staticTexts, app.textViews].flatMap {
+            $0.matching(NSPredicate(format: "label == %@", text)).allElementsBoundByIndex
+        }.filter { $0.frame.minX >= 0 }.count
     }
 
     private func shot(_ name: String) {
@@ -260,7 +263,7 @@ final class FlowTests: XCTestCase {
             let start = row.coordinate(withNormalizedOffset: .init(dx: from, dy: 0.5))
             start.press(forDuration: 0.02, thenDragTo: start.withOffset(.init(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
-        let opened = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '示例回复'")).firstMatch
+        let opened = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '示例回复' OR value CONTAINS '示例回复'")).firstMatch
         // 滑得不够远：侧边栏弹回，不切换。
         drag(from: 0.8, by: -50)
         XCTAssertFalse(opened.waitForExistence(timeout: 2), "短滑误触了会话")
@@ -332,6 +335,45 @@ final class FlowTests: XCTestCase {
         see("日志正常，没有报错")
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == '复制回复'")).count, 1)
         shot("tools")
+    }
+
+    /// 一次选择能跨标题、列表和段落；“选择文字”页还能跨代码块。
+    func testSelectingAcrossParagraphs() async throws {
+        launch()
+        openDrawer()
+        app.buttons["选择文字示例"].firstMatch.tap()
+        see("要注意两点")
+        try await Task.sleep(for: .seconds(1))
+        let body = app.textViews.matching(NSPredicate(format: "value CONTAINS '要注意两点'")).firstMatch
+        XCTAssert(body.waitForExistence(timeout: 5))
+        let copied = try await copySelection(in: body, from: .init(dx: 0.3, dy: 0.15), to: .init(dx: 0.9, dy: 1.1), shot: "select")
+        for part in ["2. 搜得到不等于打得开", "我建议这样做", "• 已经好用的照旧", "  • 嵌套说明一行", "这样基本不用再手动"] {
+            XCTAssert(copied.contains(part), "缺少“\(part)”：\(copied)")
+        }
+
+        app.buttons["选择文字"].firstMatch.tap()
+        let page = app.textViews.matching(NSPredicate(format: "value CONTAINS 'echo code'")).firstMatch
+        XCTAssert(page.waitForExistence(timeout: 5))
+        try await Task.sleep(for: .seconds(1))
+        shot("select-page")
+        app.buttons["完成"].tap()
+    }
+
+    /// 长按并拖动选中文字，复制后粘贴到输入框读出来。
+    private func copySelection(in view: XCUIElement, from: CGVector, to: CGVector, shot name: String) async throws -> String {
+        view.coordinate(withNormalizedOffset: from).press(forDuration: 1, thenDragTo: view.coordinate(withNormalizedOffset: to), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'拷贝', 'Copy'}")).firstMatch
+        XCTAssert(copy.waitForExistence(timeout: 5), "没有拷贝菜单")
+        shot(name)
+        copy.tap()
+        composerField.tap()
+        try await Task.sleep(for: .seconds(1))
+        composerField.press(forDuration: 1.2)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label IN {'粘贴', 'Paste'}")).firstMatch
+        XCTAssert(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        try await Task.sleep(for: .seconds(1))
+        return composerField.value as? String ?? ""
     }
 
     /// 剪贴板里是图片时，长按输入框要有“粘贴”，粘贴后直接上传。
