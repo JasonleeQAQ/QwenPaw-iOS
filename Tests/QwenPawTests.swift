@@ -283,6 +283,15 @@ private func reduce(_ lines: [String]) -> TurnReducer {
         #expect(PastedItem.type(in: ["public.rtf", "com.apple.webarchive", "public.html"]) == nil)
         #expect(PastedItem.type(in: []) == nil)
     }
+
+    /// 只有系统内部图片类型时也要能粘贴；纯文字不能当附件。
+    @Test func pastedImageWithoutStandardType() {
+        let image = NSItemProvider()
+        image.registerDataRepresentation(forTypeIdentifier: "com.apple.uikit.image", visibility: .all) { $0(Data(), nil); return nil }
+        #expect(PastedItem.type(in: image.registeredTypeIdentifiers) == nil)
+        #expect(PastedItem.accepts(image))
+        #expect(!PastedItem.accepts(NSItemProvider(object: "文字" as NSString)))
+    }
 }
 
 @Suite struct ToolRowTests {

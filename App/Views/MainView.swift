@@ -6,7 +6,7 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawerOpen = false
     @State private var showSettings = false
-    @GestureState private var drag: CGFloat = 0
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         @Bindable var workspace = workspace
@@ -23,7 +23,7 @@ struct MainView: View {
                     .frame(width: width)
                     .offset(x: (offset - full) * 0.25)
                     .opacity(offset > 0 ? 1 : 0)
-                    .simultaneousGesture(dragGesture(width: width), isEnabled: drawerOpen)
+                    .gesture(pan(full, enabled: drawerOpen))
                     .accessibilityHidden(!drawerOpen)
                     .accessibilityAction(.escape) { setDrawer(false) }
                     .disabled(!drawerOpen)
@@ -34,7 +34,7 @@ struct MainView: View {
                         Color.black.opacity(0.18 * offset / full).ignoresSafeArea()
                             .allowsHitTesting(drawerOpen)
                             .onTapGesture { setDrawer(false) }
-                            .gesture(dragGesture(width: width))
+                            .gesture(pan(full))
                             .accessibilityHidden(true)
                     }
                     .mask { shape.ignoresSafeArea() }
@@ -44,7 +44,7 @@ struct MainView: View {
                 // 左缘滑动热区；侧边栏打开后由遮罩接管手势。
                 if !drawerOpen {
                     Color.clear.frame(width: 18).contentShape(.rect)
-                        .gesture(dragGesture(width: width))
+                        .gesture(pan(full))
                         .accessibilityHidden(true)
                 }
             }
@@ -76,21 +76,21 @@ struct MainView: View {
         }
     }
 
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($drag) { v, state, _ in
-                if abs(v.translation.width) > abs(v.translation.height) || state != 0 { state = v.translation.width }
-            }
-            .onEnded { v in
-                guard abs(v.translation.width) > abs(v.translation.height) else { return }
-                let predicted = v.predictedEndTranslation.width
-                if predicted > width * 0.35 { setDrawer(true) } else if predicted < -width * 0.35 { setDrawer(false) }
-            }
+    private func pan(_ full: CGFloat, enabled: Bool = true) -> DrawerPan {
+        DrawerPan(enabled: enabled) { drag = $0 } onEnd: { end in
+            guard let end else { return setDrawer(drawerOpen) }
+            // 甩动看方向，慢拖看是否过了三成。
+            let open = if abs(end.velocity) > 300 { end.velocity > 0 }
+                else { drawerOpen ? end.translation > -full * 0.3 : end.translation > full * 0.3 }
+            setDrawer(open)
+        }
     }
 
     private func setDrawer(_ open: Bool) {
+        let opening = open && !drawerOpen
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { drawerOpen = open }
-        if open { Task { await workspace.refreshChats() } }
+        // 位移和开合状态放在同一次动画里，松手后从当前位置接着走。
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { drawerOpen = open; drag = 0 }
+        if opening { Task { await workspace.refreshChats() } }
     }
 }

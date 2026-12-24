@@ -54,17 +54,23 @@ final class PasteTextView: UITextView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         // 只看类型不读内容，不会触发系统的粘贴授权提示。
-        if action == #selector(paste(_:)), isEditable, PastedItem.type(in: UIPasteboard.general.types) != nil { return true }
+        if action == #selector(paste(_:)), isEditable,
+           UIPasteboard.general.hasImages || PastedItem.type(in: UIPasteboard.general.types) != nil { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
-        let items = UIPasteboard.general.itemProviders.filter { PastedItem.type(in: $0.registeredTypeIdentifiers) != nil }
+        let items = UIPasteboard.general.itemProviders.filter(PastedItem.accepts)
         if items.isEmpty { super.paste(sender) } else { onPaste(items) }
     }
 }
 
 enum PastedItem {
+    /// 剪贴板有时只提供系统内部的图片类型（com.apple.uikit.image），没有标准格式，但仍能读成 UIImage。
+    static func accepts(_ p: NSItemProvider) -> Bool {
+        type(in: p.registeredTypeIdentifiers) != nil || p.canLoadObject(ofClass: UIImage.self)
+    }
+
     /// 应当作为附件上传的类型；nil 表示按文字粘贴。
     static func type(in identifiers: [String]) -> UTType? {
         let types = identifiers.compactMap { UTType($0) }

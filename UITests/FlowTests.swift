@@ -250,6 +250,31 @@ final class FlowTests: XCTestCase {
     }
 
     /// 回归：带着分组筛选切换智能体，列表不能变空。
+    /// 在会话行上侧滑收起侧边栏，松手时手指仍在同一行，也不能切换会话。
+    func testSwipingSidebarNeverSelects() {
+        launch()
+        openDrawer()
+        let row = app.buttons["昨天的会话"].firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        func drag(from: CGFloat, by dx: CGFloat, dy: CGFloat = 0) {
+            let start = row.coordinate(withNormalizedOffset: .init(dx: from, dy: 0.5))
+            start.press(forDuration: 0.02, thenDragTo: start.withOffset(.init(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        let opened = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '示例回复'")).firstMatch
+        // 滑得不够远：侧边栏弹回，不切换。
+        drag(from: 0.8, by: -50)
+        XCTAssertFalse(opened.waitForExistence(timeout: 2), "短滑误触了会话")
+        XCTAssert(row.isHittable)
+        // 滑得够远：收起，不切换。
+        drag(from: 0.9, by: -200, dy: 8)
+        XCTAssertFalse(opened.waitForExistence(timeout: 2), "侧滑误触了会话")
+        XCTAssert(composerField.isHittable)
+        // 正常点按仍然有效。
+        openDrawer()
+        row.tap()
+        XCTAssert(opened.waitForExistence(timeout: 10))
+    }
+
     func testSwitchingAgentsKeepsChatList() {
         launch()
         openDrawer()

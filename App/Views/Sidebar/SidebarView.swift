@@ -22,7 +22,7 @@ struct SidebarView: View {
             header
             list
         }
-        .safeAreaBar(edge: .bottom) { footer }
+        .safeAreaBar(edge: .bottom, spacing: 0) { footer.background { BottomFade() } }
         .alert("重命名会话", isPresented: .init(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("会话名称", text: $newName)
             Button("取消", role: .cancel) {}
@@ -98,6 +98,8 @@ struct SidebarView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(true, for: .bottom)
+        .contentMargins(.bottom, 20, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 10)
         .refreshable { await workspace.refreshChats() }
         .overlay {

@@ -5,6 +5,25 @@ extension Color {
     static let canvas = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.098, alpha: 1) : UIColor(white: 0.985, alpha: 1) })
 }
 
+/// 悬浮底栏后面的过渡层：内容越靠下越模糊、越接近底色，没有硬边。
+struct BottomFade: View {
+    /// 在底栏上方额外延伸的过渡高度。
+    static let rise: CGFloat = 36
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.5)], startPoint: .top, endPoint: .bottom) }
+            LinearGradient(stops: [.init(color: .canvas.opacity(0), location: 0), .init(color: .canvas.opacity(0.55), location: 0.2),
+                                   .init(color: .canvas.opacity(0.85), location: 0.45), .init(color: .canvas.opacity(0.97), location: 0.8)], startPoint: .top, endPoint: .bottom)
+        }
+        .padding(.top, -Self.rise)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 enum Greeting {
     static func text(hour: Int, name: String) -> String {
         let hello = switch hour {

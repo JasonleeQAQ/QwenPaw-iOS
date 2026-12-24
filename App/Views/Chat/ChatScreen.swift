@@ -83,13 +83,14 @@ struct ChatScreen: View {
                 ForEach(workspace.approvals(for: conversation)) { ApprovalCard(approval: $0) }
                 status
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectHidden(true, for: .bottom)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: ScrollState.self) { g in
             ScrollState(near: g.contentSize.height - g.visibleRect.maxY + g.contentInsets.bottom < 80,
@@ -175,12 +176,16 @@ struct ChatScreen: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityLabel(approvalIDs.isEmpty ? "回到底部" : "有工具等待审批，回到底部")
                     .transition(.opacity)
+                    .zIndex(1)
             }
+            // 过渡层只跟着输入框，“回到底部”按钮出现时不多遮正文。
             Composer(conversation: conversation) { following = true; position.scrollTo(edge: .bottom) }
+                .frame(maxWidth: 780)
+                .padding(.horizontal, 12).padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+                .background { BottomFade() }
         }
-        .frame(maxWidth: 780)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: approvalIDs)
     }
 

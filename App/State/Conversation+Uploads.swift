@@ -60,15 +60,21 @@ extension Conversation {
 
     /// 从剪贴板粘贴的图片、视频或文件。
     func attach(pasted provider: NSItemProvider) {
-        guard let type = PastedItem.type(in: provider.registeredTypeIdentifiers) else { return }
+        guard PastedItem.accepts(provider) else { return }
+        let known = PastedItem.type(in: provider.registeredTypeIdentifiers), type = known ?? .png
         let image = type.conforms(to: .image), video = type.conforms(to: .movie)
         let suggested = provider.suggestedName.map { ($0 as NSString).deletingPathExtension } ?? ""
         let base = suggested.isEmpty ? (image ? "图片" : video ? "视频" : "文件") + "-\(Int(Date.now.timeIntervalSince1970))" : suggested
         let name = base + (type.preferredFilenameExtension.map { "." + $0 } ?? "")
         // 必须在粘贴动作内立即开始读取，之后剪贴板可能已经变了。
         let (stream, sink) = AsyncThrowingStream<Data, any Error>.makeStream()
-        _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+        let done: @Sendable (Data?, (any Error)?) -> Void = { data, error in
             if let data { sink.yield(data); sink.finish() } else { sink.finish(throwing: error ?? APIError.message("无法读取剪贴板内容")) }
+        }
+        if known != nil {
+            _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier, completionHandler: done)
+        } else {
+            _ = provider.loadObject(ofClass: UIImage.self) { image, error in done((image as? UIImage)?.pngData(), error) }
         }
         begin(name: name, kind: image ? .image : video ? .video : .file) {
             for try await data in stream { return try UploadPreparer.prepare(data, name: name, type: type) }
