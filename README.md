@@ -91,3 +91,7 @@ Tools/build-uitests.sh && Tools/uitest.sh /tmp/qwenpaw-shots
 - 审批始终显式传 `scope`，默认为 `once`。
 
 第三方依赖只有 [swift-markdown](https://github.com/swiftlang/swift-markdown)。
+
+## 许可证
+
+[MIT](LICENSE)。可以自由使用、修改和分发，包括商用，只需保留版权声明和许可声明。

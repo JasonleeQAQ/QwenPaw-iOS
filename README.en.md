@@ -91,3 +91,7 @@ Please keep these rules when changing the code:
 - Always send `scope` explicitly for approvals, with `once` as the default.
 
 The only third-party dependency is [swift-markdown](https://github.com/swiftlang/swift-markdown).
+
+## License
+
+[MIT](LICENSE). You may use, modify and distribute the code freely, including commercially, as long as you keep the copyright and license notice.
