@@ -304,6 +304,22 @@ private func reduce(_ lines: [String]) -> TurnReducer {
     }
 }
 
+@Suite struct TranscriberTests {
+    @Test func cleansAndAppends() throws {
+        #expect(try Transcriber.parse(Data(#"{"text":"<|zh|><|HAPPY|>打开 README 第 3 行。😊"}"#.utf8), status: 200) == "打开 README 第 3 行。")
+        #expect(Transcriber.append("world", to: "hello") == "hello world")
+        #expect(Transcriber.append("世界", to: "你好，") == "你好，世界")
+        #expect(Transcriber.append("好", to: "") == "好")
+    }
+
+    @Test func reportsFailures() {
+        #expect(throws: APIError.message("没有识别到说话内容")) { try Transcriber.parse(Data(#"{"text":" 🎼 "}"#.utf8), status: 200) }
+        #expect(throws: APIError.message("转写失败（400）：bad")) { try Transcriber.parse(Data(#"{"code":1,"message":"bad"}"#.utf8), status: 400) }
+        #expect { try Transcriber.parse(Data(#""Invalid token""#.utf8), status: 401) } throws: { $0.userMessage.contains("API Key 无效") }
+        #expect(throws: APIError.badResponse) { try Transcriber.parse(Data("x".utf8), status: 200) }
+    }
+}
+
 @Suite struct ToolRowTests {
     /// 只含换行的回复不显示，否则界面上只剩一个复制按钮。
     @Test func blankRepliesAreHidden() {

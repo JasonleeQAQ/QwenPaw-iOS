@@ -309,6 +309,11 @@ class H(BaseHTTPRequestHandler):
             if (body.get("username"), body.get("password")) != ("tester", "tester-pass"):
                 return self.err(401, "Invalid username or password")
             return self.reply({"token": TOKEN, "username": "tester"})
+        if p == "/v1/audio/transcriptions":  # 模拟硅基流动
+            if self.headers.get("Authorization") != "Bearer mock-asr-key":
+                return self.reply("Invalid token", 401)
+            ok = b"RIFF" in raw and b"WAVE" in raw and b"FunAudioLLM/SenseVoiceSmall" in raw
+            return self.reply({"text": "<|zh|>这是语音转写的文字。😊"}) if ok else self.reply({"code": 20012, "message": "bad file"}, 400)
         if self.headers.get("Authorization") != "Bearer " + TOKEN:
             return self.err(401, "Not authenticated")
         if p == "/api/auth/verify":

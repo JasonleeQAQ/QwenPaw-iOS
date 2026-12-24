@@ -23,6 +23,7 @@ struct ComposerTextView: UIViewRepresentable {
         v.accessibilityIdentifier = "composer.text"
         v.accessibilityLabel = label
         v.text = text
+        v.selectedRange = NSRange(location: v.text.utf16.count, length: 0)
         return v
     }
 
@@ -30,7 +31,10 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.parent = self
         v.onPaste = onPaste
         // 输入法组字期间内容本来就一致，不会走到这里，不会打断拼音。
-        if v.text != text { v.text = text }
+        if v.text != text {
+            v.text = text
+            v.selectedRange = NSRange(location: v.text.utf16.count, length: 0)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: PasteTextView, context: Context) -> CGSize? {

@@ -58,6 +58,14 @@ extension Conversation {
         }
     }
 
+    func attach(camera image: UIImage) {
+        let name = "照片-\(Int(Date.now.timeIntervalSince1970)).jpg"
+        begin(name: name, kind: .image) {
+            guard let data = image.jpegData(compressionQuality: 0.9) else { throw APIError.message("无法处理拍摄的照片") }
+            return try UploadPreparer.prepare(data, name: name, type: .jpeg)
+        }
+    }
+
     /// 从剪贴板粘贴的图片、视频或文件。
     func attach(pasted provider: NSItemProvider) {
         guard PastedItem.accepts(provider) else { return }

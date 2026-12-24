@@ -13,8 +13,12 @@ struct Composer: View {
     @State private var showModels = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var focused = false
+    @State private var showCamera = false
+    @State private var showVoiceSetup = false
+    @State private var voice = VoiceInput()
+    @Environment(\.scenePhase) private var scenePhase
 
-    private var expanded: Bool { focused || showModels || !conversation.draft.isEmpty || !conversation.uploads.isEmpty }
+    private var expanded: Bool { focused || showModels || voice.isActive || !conversation.draft.isEmpty || !conversation.uploads.isEmpty }
 
     var body: some View {
         if !conversation.isWritable {
@@ -29,13 +33,16 @@ struct Composer: View {
                 HStack(alignment: .bottom, spacing: 8) {
                     if !expanded { addButton.padding(.vertical, 8) }
                     input.padding(.horizontal, expanded ? 8 : 0).padding(.vertical, expanded ? 0 : 4)
-                    if !expanded { action.padding(.vertical, 8) }
+                    if !expanded { micButton.padding(.vertical, 8); action.padding(.vertical, 8) }
                 }
-                if expanded {
+                if voice.isActive {
+                    voiceBar.padding(.bottom, 8)
+                } else if expanded {
                     HStack(spacing: 8) {
                         addButton
                         modelButton
                         Spacer(minLength: 0)
+                        micButton
                         action
                     }
                     .padding(.bottom, 8)
@@ -49,6 +56,18 @@ struct Composer: View {
                 if case .success(let urls) = result { urls.forEach { conversation.attach(file: $0) } }
                 if case .failure(let e) = result { conversation.alert = e.localizedDescription }
             }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraPicker { conversation.attach(camera: $0) }.ignoresSafeArea()
+            }
+            .sheet(isPresented: $showVoiceSetup) {
+                NavigationStack {
+                    VoiceSettingsView { showVoiceSetup = false }
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showVoiceSetup = false } } }
+                }
+            }
+            .sensoryFeedback(.impact, trigger: voice.phase == .recording)
+            .onChange(of: scenePhase) { _, phase in if phase == .background { voice.finish() } }
+            .onDisappear { voice.cancel() }
             .sheet(isPresented: $showModels) { ModelSheet(conversation: conversation) }
             .onChange(of: photos) { _, items in
                 guard !items.isEmpty else { return }
@@ -77,6 +96,11 @@ struct Composer: View {
 
     private var addButton: some View {
         Menu {
+            if CameraPicker.available {
+                Button("拍照", systemImage: "camera") {
+                    if CameraPicker.denied { conversation.alert = "没有相机权限，请在系统设置的 QwenPaw 里打开“相机”" } else { showCamera = true }
+                }
+            }
             Button("照片或视频", systemImage: "photo.on.rectangle") { showPhotos = true }
             Button("文件", systemImage: "doc") { showFiles = true }
         } label: {
@@ -85,6 +109,55 @@ struct Composer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("添加附件")
+    }
+
+    private var micButton: some View {
+        Button {
+            guard Transcriber.key != nil else { showVoiceSetup = true; return }
+            Task {
+                let target = conversation
+                if let why = await voice.start(deliver: { target.draft = Transcriber.append($0, to: target.draft) }) { conversation.alert = why }
+            }
+        } label: {
+            Image(systemName: "mic").font(.system(size: 18, weight: .medium)).frame(width: 38, height: 38).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("语音输入")
+        .accessibilityIdentifier("composer.mic")
+    }
+
+    /// 录音、转写和失败时替换底部按钮行，已输入的文字仍然可见。
+    private var voiceBar: some View {
+        HStack(spacing: 10) {
+            Button { voice.cancel() } label: {
+                Image(systemName: "xmark").font(.system(size: 16, weight: .medium)).frame(width: 38, height: 38)
+                    .background(Color.primary.opacity(0.08), in: .circle).contentShape(.circle)
+            }
+            .buttonStyle(.plain).accessibilityLabel("取消语音输入")
+            switch voice.phase {
+            case .recording:
+                Circle().fill(.red).frame(width: 10, height: 10).scaleEffect(1 + (reduceMotion ? 0 : voice.level * 0.8))
+                    .animation(.linear(duration: 0.1), value: voice.level).accessibilityHidden(true)
+                Text("正在录音 \(Duration.seconds(voice.elapsed).formatted(.time(pattern: .minuteSecond)))").monospacedDigit()
+            case .starting:
+                ProgressView().controlSize(.small)
+                Text("正在打开麦克风…")
+            case .transcribing:
+                ProgressView().controlSize(.small)
+                Text("正在转写…")
+            case .failed(let why):
+                Text(why).foregroundStyle(.red).lineLimit(3)
+            case .idle: EmptyView()
+            }
+            Spacer(minLength: 0)
+            if voice.phase == .recording {
+                Button { voice.finish() } label: { icon("checkmark", .accentColor) }.accessibilityLabel("完成录音")
+            } else if case .failed = voice.phase {
+                Button("重试") { voice.transcribe() }.font(.subheadline.bold()).frame(minHeight: 38)
+            }
+        }
+        .font(.subheadline)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private var modelButton: some View {

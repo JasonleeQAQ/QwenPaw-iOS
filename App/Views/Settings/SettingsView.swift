@@ -37,6 +37,7 @@ struct SettingsView: View {
                         NavigationLink { ArchivedView(agent: agent.id) } label: { Label("已归档的会话", systemImage: "archivebox") }
                     }
                 }
+                Section { NavigationLink { VoiceSettingsView() } label: { Label("语音输入", systemImage: "mic") } }
                 Section { NavigationLink { UsageView() } label: { Label("用量", systemImage: "chart.bar") } }
                 Section { Button("退出登录", role: .destructive) { confirmLogout = true } } footer: {
                     Text("更换服务器地址需要先退出登录。")

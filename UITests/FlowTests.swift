@@ -376,6 +376,65 @@ final class FlowTests: XCTestCase {
         return composerField.value as? String ?? ""
     }
 
+    /// 没填 Key 时先引导填写；Key 错误时能重试；转写结果接在已有文字后面。
+    func testVoiceInput() async throws {
+        launch(["-asrBase", server, "-voiceSample", "YES"])
+        openDrawer()
+        app.buttons["设置"].tap()
+        app.collectionViews.buttons["语音输入"].tap()
+        XCTAssert(app.staticTexts["SenseVoiceSmall"].waitForExistence(timeout: 5))
+        if app.buttons["清除 API Key"].exists { app.buttons["清除 API Key"].tap() }
+        shot("voice-settings")
+        app.navigationBars["语音输入"].buttons.firstMatch.tap()
+        app.navigationBars["设置"].buttons["完成"].tap()
+        app.swipeLeft()
+
+        func saveKey(_ key: String) {
+            let field = app.secureTextFields["voice.key"]
+            XCTAssert(field.waitForExistence(timeout: 5))
+            field.tap(); field.typeText(key)
+            app.buttons["保存"].tap()
+            XCTAssert(field.waitForNonExistence(timeout: 5))
+        }
+        func record() async throws {
+            app.buttons["composer.mic"].tap()
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 1)
+            if !app.buttons["完成录音"].waitForExistence(timeout: 3), allow.exists { allow.tap() }
+            XCTAssert(app.buttons["完成录音"].waitForExistence(timeout: 5))
+            try await Task.sleep(for: .seconds(2))
+            shot("voice-recording")
+            app.buttons["完成录音"].tap()
+        }
+        composerField.tap()
+        composerField.typeText("Hi.")
+        let before = try XCTUnwrap(composerField.value as? String) // 草稿可能是上次留下的
+        shot("voice-idle")
+        app.buttons["composer.mic"].tap()
+        saveKey("wrong-key")
+        try await record()
+        see("API Key 无效")
+        XCTAssert(app.buttons["重试"].exists)
+        shot("voice-failed")
+        app.buttons["取消语音输入"].tap()
+        XCTAssertEqual(composerField.value as? String, before)
+
+        openDrawer()
+        app.buttons["设置"].tap()
+        app.collectionViews.buttons["语音输入"].tap()
+        app.buttons["清除 API Key"].tap()
+        saveKey("mock-asr-key")
+        app.navigationBars["语音输入"].buttons.firstMatch.tap()
+        app.navigationBars["设置"].buttons["完成"].tap()
+        app.swipeLeft()
+        try await record()
+        let done = NSPredicate(format: "value == %@", before + "这是语音转写的文字。")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: composerField)], timeout: 10), .completed)
+        shot("voice-done")
+        app.buttons["发送"].tap()
+        see("这是语音转写的文字。")
+        XCTAssertNotEqual(composerField.value as? String, before + "这是语音转写的文字。")
+    }
+
     /// 剪贴板里是图片时，长按输入框要有“粘贴”，粘贴后直接上传。
     func testPasteImage() async throws {
         launch()

@@ -44,7 +44,7 @@ enum PathCoding {
 }
 
 /// 拦截跨主机重定向，避免 Token 被带到别的站点。
-private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         guard let from = task.originalRequest?.url, let to = request.url,

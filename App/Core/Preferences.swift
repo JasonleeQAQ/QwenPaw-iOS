@@ -13,6 +13,10 @@ enum Preferences {
         get { d.string(forKey: "agent") }
         set { d.set(newValue, forKey: "agent") }
     }
+    static var asrModel: String {
+        get { d.string(forKey: "asr.model") ?? Transcriber.models[0].id }
+        set { d.set(newValue, forKey: "asr.model") }
+    }
     static func draft(_ key: String) -> String { d.string(forKey: "draft." + key) ?? "" }
     static func setDraft(_ text: String, _ key: String) {
         if text.isEmpty { d.removeObject(forKey: "draft." + key) } else { d.set(text, forKey: "draft." + key) }
