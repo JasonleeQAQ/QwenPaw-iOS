@@ -26,7 +26,7 @@ struct LoginView: View {
 
                 VStack(spacing: 0) {
                     row("服务器") {
-                        TextField("https://", text: $server)
+                        TextField("https://example.com", text: $server)
                             .keyboardType(.URL).textContentType(.URL)
                             .focused($focus, equals: .server)
                             .submitLabel(.next).onSubmit { focus = .username }
